@@ -311,17 +311,21 @@ function sendView(v) {
   };
   if (AUTO_SHARE) { AUTO_SHARE = false; sendInvite(v); }
 }
-// Окно Telegram «Поделиться» с готовым сообщением: оно сообщает, отправлено ли приглашение.
-// Старый Telegram или бот не подготовил сообщение — обычное окно отправки ссылки.
+// Нажал «Отправить» — партия начата сразу, ещё до окна Telegram: окно «Поделиться» может свернуть
+// мини-приложение, и ответ «отправлено» тогда не доходит (так игра «не начиналась», хотя приглашение ушло).
+// Потом открываем окно: готовое сообщение (shareMessage), а в старом Telegram — обычную ссылку.
 async function sendInvite(v) {
   haptic();
   let msgId = null;
   if (tg && tg.shareMessage && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0")) {
     try { msgId = (await api("POST", `/games/${v.id}/share-prepare`)).msgId; } catch (e) {}
   }
-  if (msgId) return tg.shareMessage(msgId, sent => sent ? markSent(v) : toast(t("not_sent")));
-  openShare(v);
-  markSent(v);
+  let next = null;
+  try { next = await act("POST", `/games/${v.id}/invite-sent`); } catch (e) { return; }
+  if (msgId) {
+    try { tg.shareMessage(msgId, sent => { if (!sent) toast(t("not_sent")); }); } catch (e) { openShare(v); }
+  } else openShare(v);
+  if (ROUTE === `game:${v.id}`) { haptic("ok"); gameScreen(v.id, next); }
 }
 async function markSent(v) {
   if (ROUTE !== `game:${v.id}`) return;
