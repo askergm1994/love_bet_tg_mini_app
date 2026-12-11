@@ -1,4 +1,6 @@
-# Темы: id, title, self, guess, options [(id, label, emoji, commons search query)]
+# Темы базового набора «Узнай меня»: (id, название, вопрос «о себе», вопрос «угадай», варианты).
+# Вариант: (id, подпись, эмодзи, поисковый запрос для фото на Wikimedia Commons).
+# id хранятся в ответах игроков — после запуска не менять, только добавлять новые.
 TOPICS = [
  ("car","Автомобиль","Какой автомобиль ты выберешь?","Какой автомобиль выберет {name}?",[
   ("bmw","BMW 5 серии","🚘","BMW G30 5 Series front"),
@@ -9,14 +11,20 @@ TOPICS = [
   ("mazda","Mazda CX-5","🚙","Mazda CX-5 KF front"),
   ("porsche","Porsche 911","🏁","Porsche 992 Carrera front"),
   ("toyota","Toyota Land Cruiser","🚙","Toyota Land Cruiser 300 front"),
+  ("tesla","Tesla Model 3","⚡","Tesla Model 3 front"),
+  ("mini","Mini Cooper","🚗","Mini Cooper F56 front"),
  ]),
  ("kitchen","Кухня","Какую кухню ты выберешь?","Какую кухню выберет {name}?",[
-  ("classic","Классическая","🏛️","classic kitchen interior wooden cabinets"),
-  ("scandi","Скандинавская","🤍","scandinavian white kitchen interior"),
-  ("loft","Лофт","🧱","loft kitchen brick wall interior"),
-  ("modern","Современная минимализм","◻️","modern minimalist kitchen interior"),
+  ("classic","Классическая с деревянными фасадами","🏛️","classic kitchen interior wooden cabinets"),
+  ("scandi","Скандинавская светлая","🤍","scandinavian white kitchen interior"),
+  ("loft","Лофт с кирпичной стеной","🧱","loft kitchen brick wall interior"),
+  ("modern","Современный минимализм","◻️","modern minimalist kitchen interior"),
   ("provence","Прованс","🌿","rustic country kitchen interior"),
-  ("island","С островом","🏝️","kitchen island interior"),
+  ("island","Большая с островом","🏝️","kitchen island interior"),
+  ("dark","Тёмная в стиле хай-тек","🖤","black modern kitchen interior"),
+  ("retro","Ретро 60-х","📻","retro 1960s kitchen interior"),
+  ("japandi","Японский стиль","🎋","japanese style kitchen wood interior"),
+  ("openair","Летняя кухня на улице","🔥","outdoor kitchen patio grill"),
  ]),
  ("home","Дом мечты","Где ты хочешь жить?","Где хочет жить {name}?",[
   ("penthouse","Пентхаус в центре","🏙️","penthouse city view"),
@@ -25,6 +33,10 @@ TOPICS = [
   ("chalet","Шале в горах","🏔️","mountain chalet"),
   ("townhouse","Таунхаус","🏘️","townhouses row"),
   ("cabin","Домик в лесу","🌲","log cabin forest"),
+  ("castle","Старинный особняк","🏰","historic manor house"),
+  ("boat","Дом на воде","⛵","houseboat"),
+  ("farm","Ферма с садом","🌾","farmhouse garden"),
+  ("studio","Уютная студия в старом центре","🏛️","old town apartment building"),
  ]),
  ("trip","Отпуск","Куда ты поедешь в отпуск?","Куда поедет в отпуск {name}?",[
   ("maldives","Мальдивы","🏝️","Maldives water villas"),
@@ -35,6 +47,8 @@ TOPICS = [
   ("baikal","Байкал","❄️","Lake Baikal ice"),
   ("newyork","Нью-Йорк","🗽","Manhattan skyline"),
   ("bali","Бали","🌴","Bali rice terraces"),
+  ("rome","Рим","🏛️","Colosseum Rome"),
+  ("sochi","Сочи","🌅","Sochi sea embankment"),
  ]),
  ("food","Ужин","Какую кухню мира ты выберешь на ужин?","Что выберет на ужин {name}?",[
   ("italian","Итальянская: паста и пицца","🍕","Pizza Margherita"),
@@ -44,6 +58,9 @@ TOPICS = [
   ("burger","Бургеры","🍔","hamburger french fries"),
   ("thai","Тайская: том ям","🍜","tom yum soup"),
   ("russian","Домашняя русская","🥣","borscht"),
+  ("mexican","Мексиканская: тако","🌮","tacos"),
+  ("seafood","Морепродукты","🦐","seafood platter"),
+  ("uzbek","Узбекская: плов","🍚","plov"),
  ]),
  ("date","Свидание","Какое свидание ты выберешь?","Какое свидание выберет {name}?",[
   ("cinema","Кино","🎬","cinema auditorium screen"),
@@ -53,6 +70,9 @@ TOPICS = [
   ("skating","Каток","⛸️","ice skating rink outdoor"),
   ("bowling","Боулинг","🎳","bowling alley"),
   ("walk","Прогулка по городу","🌆","evening city promenade"),
+  ("home","Кино дома под пледом","🛋️","sofa blanket living room"),
+  ("quest","Квест-комната","🔐","escape room"),
+  ("balloon","Полёт на воздушном шаре","🎈","hot air balloons"),
  ]),
  ("gift","Подарок","Какой подарок ты хочешь получить?","Какой подарок хочет получить {name}?",[
   ("flowers","Букет цветов","💐","bouquet of roses"),
@@ -62,6 +82,9 @@ TOPICS = [
   ("spa","Сертификат в спа","🧖","spa massage stones"),
   ("watch","Часы","⌚","wristwatch"),
   ("trip","Путешествие","✈️","airplane window view clouds"),
+  ("handmade","Подарок своими руками","🎨","handmade gift box"),
+  ("tickets","Билеты на концерт","🎟️","concert tickets"),
+  ("money","Деньги в конверте","✉️","envelope"),
  ]),
  ("pet","Питомец","Какого питомца ты заведёшь?","Какого питомца заведёт {name}?",[
   ("dog","Собака","🐶","Golden Retriever"),
@@ -71,6 +94,9 @@ TOPICS = [
   ("hamster","Хомяк","🐹","Syrian hamster"),
   ("turtle","Черепаха","🐢","Testudo hermanni"),
   ("fish","Аквариумные рыбки","🐠","aquarium fish tank"),
+  ("horse","Лошадь","🐴","horse meadow"),
+  ("ferret","Хорёк","🦦","ferret"),
+  ("none","Никого, только мы вдвоём","💑","couple"),
  ]),
  ("drink","Утро","С чего ты начнёшь утро?","С чего начнёт утро {name}?",[
   ("coffee","Кофе","☕","cappuccino latte art"),
@@ -79,6 +105,10 @@ TOPICS = [
   ("smoothie","Смузи","🥤","smoothie glass"),
   ("juice","Свежевыжатый сок","🍊","orange juice glass"),
   ("matcha","Матча","🍵","matcha latte"),
+  ("water","Стакан воды с лимоном","🍋","glass of water lemon"),
+  ("workout","Зарядка","🏃","morning jogging"),
+  ("breakfast","Сытный завтрак","🍳","full breakfast"),
+  ("sleep","Ещё поспать","😴","bed pillows"),
  ]),
  ("dessert","Десерт","Какой десерт ты выберешь?","Какой десерт выберет {name}?",[
   ("tiramisu","Тирамису","🍰","tiramisu"),
@@ -88,5 +118,8 @@ TOPICS = [
   ("napoleon","Наполеон","🥮","Napoleon cake mille-feuille"),
   ("eclair","Эклеры","🥐","eclairs"),
   ("donut","Пончики","🍩","doughnuts"),
+  ("chocolate","Шоколад","🍫","chocolate bar"),
+  ("fruit","Фрукты","🍓","fruit bowl"),
+  ("pancakes","Блины со сгущёнкой","🥞","pancakes"),
  ]),
 ]
