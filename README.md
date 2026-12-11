@@ -65,6 +65,12 @@ node tools/dev-server.mjs
 
 Команды владельца в боте: `/stats`, `/payments`, `/refund charge_id`, `/give ID N`, `/help`.
 
+Оплата Stars и возвраты (`src/bot.js`, `src/hearts.js`):
+- наборы 100/330/700 ♥ за 100/300/600 ⭐ (`HEART_PACKS` в `src/config.js`); счёт — `createInvoiceLink` в XTR, payload `hearts:<набор>:<id игрока>`;
+- `pre_checkout_query` проверяет набор, сумму, валюту и покупателя; `successful_payment` начисляет ♥ один раз на `telegram_payment_charge_id` (повтор не начисляет); если платёж не совпал со счётом, он записывается с 0 ♥ для возврата;
+- `/paysupport` у игрока: последние 5 покупок с кнопками «↩️ Вернуть». Пока купленные ♥ не потрачены и прошло не больше `REFUND_DAYS` (30) дней — `refundStarPayment` сразу. Иначе заявка с кнопкой приходит владельцу (`OWNER_ID`), он возвращает в любом случае; ♥ списываются не ниже нуля;
+- владельцу приходят сообщения о каждой покупке и автовозврате (если задан `OWNER_ID`).
+
 ## Новая мини-игра
 
 Создать папку `src/games/<id>/` с модулем, у которого те же функции, что у `know_me` (`stages`, `questions`, `questionCount`, `validate`, `score`, `tiebreak`), добавить его в `src/games/index.js` и экран `public/games/<id>.js` с функцией `playStage`. Ставки, рулетку и экран итога оболочка делает сама.

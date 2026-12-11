@@ -304,3 +304,58 @@ test("в игре 4 варианта из пула, одинаковые для 
   assert.deepEqual(g.questions.map(q => q.options), t1.questions.map(q => q.options)); // угадывающий видит те же варианты
   assert.match(g.questions[0].text, /Какой автомобиль выберет Алина\?/);
 });
+
+test("Stars: /paysupport — возврат сразу, пока сердечки не потрачены; иначе заявка владельцу", async () => {
+  const { env, call } = setup();
+  env.OWNER_ID = "999";
+  await call(TIM, "GET", "/me");
+  const pay = (ch, pack, stars) => onUpdate(env, env.DB, { message: { chat: { id: TIM.id }, from: { id: TIM.id, first_name: "Тимур" },
+    successful_payment: { currency: "XTR", telegram_payment_charge_id: ch, invoice_payload: `hearts:${pack}:${TIM.id}`, total_amount: stars } } });
+  await pay("chA", "h100", 100);
+  await pay("chB", "h700", 600);
+  assert.equal((await call(TIM, "GET", "/me")).user.hearts, 900);
+  // подделка: сумма не совпала — платёж записан с 0 ♥, игрок видит просьбу открыть /paysupport
+  sent.length = 0;
+  await pay("chX", "h700", 100);
+  assert.equal((await call(TIM, "GET", "/me")).user.hearts, 900);
+  assert.ok(sent.some(s => s.method === "sendMessage" && /paysupport/.test(s.body.text)));
+
+  sent.length = 0;
+  await onUpdate(env, env.DB, { message: { chat: { id: TIM.id }, from: { id: TIM.id }, text: "/paysupport" } });
+  const kb = sent[0].body.reply_markup.inline_keyboard.flat();
+  assert.equal(kb.length, 3);
+  const btnB = kb[1].callback_data;
+  const btnA = kb[2]; // список от новых к старым: chX, chB, chA
+  const press = (data, from = TIM.id) => onUpdate(env, env.DB, { callback_query: { id: "c", from: { id: from }, data, message: { chat: { id: from }, message_id: 1 } } });
+
+  // 700 ♥ не потрачены — возврат сразу
+  sent.length = 0;
+  await press(btnB);
+  assert.ok(sent.some(s => s.method === "refundStarPayment" && s.body.telegram_payment_charge_id === "chB"));
+  assert.equal((await call(TIM, "GET", "/me")).user.hearts, 200);
+  // повторное нажатие ничего не списывает
+  sent.length = 0;
+  await press(btnB);
+  assert.ok(!sent.some(s => s.method === "refundStarPayment"));
+  assert.equal((await call(TIM, "GET", "/me")).user.hearts, 200);
+
+  // сердечки потрачены (осталось 40 < 100) — только через владельца
+  await env.DB.prepare("UPDATE users SET hearts = 40 WHERE id = ?").bind(TIM.id).run();
+  sent.length = 0;
+  await press(btnA.callback_data);
+  assert.ok(!sent.some(s => s.method === "refundStarPayment"));
+  const req = sent.find(s => s.body.chat_id === "999");
+  assert.ok(req, "заявка владельцу");
+  // чужой не может нажать кнопку владельца
+  sent.length = 0;
+  const oref = req.body.reply_markup.inline_keyboard[0][0].callback_data;
+  await press(oref, TIM.id);
+  assert.ok(!sent.some(s => s.method === "refundStarPayment"));
+  // владелец возвращает: списываем сколько есть (40), не уходим в минус
+  sent.length = 0;
+  await press(oref, 999);
+  assert.ok(sent.some(s => s.method === "refundStarPayment" && s.body.telegram_payment_charge_id === "chA"));
+  assert.equal((await call(TIM, "GET", "/me")).user.hearts, 0);
+  const led = env.DB.raw.prepare("SELECT delta FROM ledger WHERE user_id = ? AND reason = 'refund' ORDER BY id").all(TIM.id).map(r => r.delta);
+  assert.deepEqual(led, [-700, -40]);
+});
