@@ -64,14 +64,10 @@ export default {
   questionTitle(packId, q, lang) { const x = pack(packId, lang).questions[q]; return x ? x.title : ""; },
   numberText(packId, lang) { return pack(packId, lang).number.text; },
 
-  // 4 этапа: каждый отвечает о себе, затем каждый угадывает. Первый проходит каждый этап раньше.
-  stages() {
-    return [
-      { player: "first", kind: "self" },
-      { player: "second", kind: "self" },
-      { player: "first", kind: "guess" },
-      { player: "second", kind: "guess" },
-    ];
+  // Части игры у каждого игрока: сначала о себе, потом угадывание.
+  // Угадывать можно, когда партнёр ответил о себе: так каждая догадка сразу проверяется.
+  phases() {
+    return [{ kind: "self" }, { kind: "guess", needsPartner: "self" }];
   },
 
   // Вопросы этапа для игрока. partnerName нужен для угадывания, seed (id игры) — для выбора 4 вариантов из пула.

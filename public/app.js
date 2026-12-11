@@ -108,9 +108,9 @@ async function loadMe() { ME = await api("GET", "/me"); setLang(ME.user.lang); r
 async function home() {
   ROUTE = "home";
   await loadMe();
-  const statusText = g => ({
-    invited: [t("st_invited"), "grey"], expired: [t("st_expired"), "grey"], setup: [t("st_setup"), ""],
-    playing: g.myTurn ? [t("st_myturn"), ""] : [t("st_theirturn"), "grey"], finished: g.newResult ? [t("st_result"), ""] : [t("st_finished"), "grey"],
+  const statusText = g => g.myTurn ? [t("st_myturn"), ""] : ({
+    invited: [t("st_invited"), "grey"], expired: [t("st_expired"), "grey"],
+    playing: [t("st_theirturn"), "grey"], finished: g.newResult ? [t("st_result"), ""] : [t("st_finished"), "grey"],
   }[g.status] || [g.status, "grey"]);
   const games = ME.games.map(g => {
     const [txt, cls] = statusText(g);
@@ -118,12 +118,18 @@ async function home() {
       <div class="muted">${g.partnerName ? t("with_name", { name: esc(g.partnerName) }) : t("invite_sent")}</div></div>
       <span class="badge ${cls}">${txt}</span></div>`;
   }).join("");
+  // Главное действие — одна большая кнопка: продолжить, где твой ход, или начать новую игру.
+  const turn = ME.games.find(g => g.myTurn);
+  const quiz = ME.catalog[0];
+  const main = turn ? `<button class="btn big" data-go="game:${turn.id}">${turn.partnerName ? t("continue_with", { name: esc(turn.partnerName) }) : t("continue_solo")}</button>`
+    : quiz.owned ? `<button class="btn big" data-go="new:${quiz.id}">${t("play_big")}</button>`
+    : `<button class="btn big" data-buy="game:${quiz.id}">${t("buy_for", { n: quiz.price })}</button>`;
   const cat = ME.catalog.map(c => `<div class="card"><b>${esc(c.title)}</b><p class="muted">${esc(c.description)}</p>
-      ${c.owned ? `<button class="btn" data-go="new:${c.id}">${t("new_game", { n: ME.invitePrice })}</button>
-        <p class="muted center">${t("hearts_on_accept")}</p>`
-      : `<button class="btn" data-buy="game:${c.id}">${t("buy_for", { n: c.price })}</button>`}</div>`).join("");
+      ${c.owned ? (turn || c !== quiz ? `<button class="btn secondary" data-go="new:${c.id}">${t("new_game", { n: ME.invitePrice })}</button>` : "")
+      : c !== quiz ? `<button class="btn secondary" data-buy="game:${c.id}">${t("buy_for", { n: c.price })}</button>` : ""}</div>`).join("");
   $app.innerHTML = `${top()}
     <div class="card hero"><div class="big">💘</div><h1>${t("app_title")}</h1><p>${t("tagline")}</p></div>
+    ${main}
     ${ME.bonusAvailable ? `<button class="btn secondary" id="bonus">${t("bonus_btn", { n: ME.bonus })}</button>` : ""}
     ${games ? `<h2>${t("my_games")}</h2>${games}` : ""}
     <h2>${t("what_play")}</h2>${cat}
@@ -174,17 +180,19 @@ async function newGame(type) {
   ROUTE = `new:${type}`;
   await loadMe();
   const c = ME.catalog.find(x => x.id === type);
+  const create = async pack => { try { const g = await act("POST", "/games", { type, pack }); gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); else home(); } };
+  // один набор — сразу в игру, без лишнего экрана
+  const ownedPacks = c.packs.filter(p => p.owned);
+  if (ownedPacks.length === 1 && !newGame.choose) return create(ownedPacks[0].id);
   $app.innerHTML = `${top("home")}<h1>${esc(c.title)}</h1><h2>${t("pack_set")}</h2>
-    ${c.packs.map(p => `<div class="card row"><b>${esc(p.title)}</b>
-      ${p.owned ? `<button class="btn small" data-pack="${p.id}">${t("play")}</button>` : `<button class="btn small secondary" data-buypack="${p.id}">${p.price} ♥</button>`}</div>`).join("")}
+    ${c.packs.map(p => p.owned ? `<button class="btn big" data-pack="${p.id}">▶ ${esc(p.title)}</button>`
+      : `<button class="btn secondary" data-buypack="${p.id}">${esc(p.title)} · ${p.price} ♥</button>`).join("")}
     <p class="muted">${t("new_game_info", { n: ME.invitePrice })}</p>`;
   bind();
   $app.querySelectorAll("[data-buypack]").forEach(b => b.onclick = async () => {
     try { b.disabled = true; await spend(b, { item: `pack:${type}:${b.dataset.buypack}` }); haptic("ok"); newGame(type); } catch (e) { b.disabled = false; if (e.code === "no_hearts") shop(); }
   });
-  $app.querySelectorAll("[data-pack]").forEach(b => b.onclick = async () => {
-    try { const g = await act("POST", "/games", { type, pack: b.dataset.pack }); gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); }
-  });
+  $app.querySelectorAll("[data-pack]").forEach(b => b.onclick = () => { b.disabled = true; create(b.dataset.pack); });
 }
 
 // ── Приглашение (у партнёра) ─────────────────────────────────────────────
@@ -199,7 +207,7 @@ async function inviteScreen(code) {
   $app.innerHTML = `${top("home")}<div class="card hero"><div class="big">💌</div>
       <h1>${t("invite_calls", { name: esc(info.creatorName) })}</h1><p>${t("invite_sub", { title: esc(info.title) })}</p></div>
     ${dead ? `<div class="card center">${dead}</div>` : `<div class="card"><p>${t("invite_rules")}</p><p class="muted">${t("free_for_you")}</p></div>
-      <button class="btn" id="accept">${t("accept")}</button>`}`;
+      <button class="btn big" id="accept">${t("accept")}</button>`}`;
   bind();
   const b = document.getElementById("accept");
   if (b) b.onclick = async () => { const v = await act("POST", `/invite/${code}/accept`); haptic("ok"); gameScreen(v.id, v); };
@@ -209,13 +217,16 @@ async function inviteScreen(code) {
 
 async function gameScreen(id, preloaded) {
   stopPoll();
+  $app.ontouchstart = $app.ontouchend = null;
   ROUTE = `game:${id}`;
   if (!ME) await loadMe();
   let v;
   try { v = preloaded || await api("GET", `/games/${id}`); }
   catch (e) { $app.innerHTML = `${top("home")}<div class="card center">${esc(e.message)}</div>`; return bind(); }
-  const screens = { invited: invitedView, setup: setupView, playing: playingView, finished: finishedView };
-  (screens[v.status] || deadView)(v);
+  if (v.status === "finished") return finishedView(v);
+  if (v.status === "cancelled") return deadView(v);
+  const screens = { stake: stakeView, self: playingView, guess: playingView, invite: invitedView, wait: waitView };
+  (screens[v.step] || deadView)(v);
 }
 const poll = (v, ms = 4000) => { stopPoll(); pollTimer = setTimeout(async () => {
   try { const nv = await api("GET", `/games/${v.id}`); if (JSON.stringify(nv) !== JSON.stringify(v)) gameScreen(v.id, nv); else poll(v, Math.min(ms * 1.3, 15000)); }
@@ -228,71 +239,92 @@ function deadView(v) {
   bind();
 }
 
-function invitedView(v) {
+// Поделиться ссылкой-приглашением (создатель может отправить её в любой момент).
+function shareCard(v, intro) {
+  if (!v.invite && !v.canRenew) return "";
+  if (!v.invite) return `<div class="card"><p>${t("link_expired_keep")}</p><button class="btn" id="renew">${t("renew_link")}</button></div>`;
   const left = Math.max(0, Math.round((v.expiresAt - Date.now()) / 3600000));
-  $app.innerHTML = `${top("home")}<h1>${t("invite_title")}</h1>
-    <div class="card"><p>${t("invite_text")}</p>
+  return `<div class="card">${intro ? `<p>${intro}</p>` : ""}
       <div class="linkbox">${esc(v.invite.link)}</div>
-      <button class="btn" id="share">${t("share_tg")}</button>
+      <button class="btn big" id="share">${t("share_tg")}</button>
       <button class="btn secondary" id="copy">${t("copy")}</button>
-      <p class="muted center">${t("link_left", { h: left, n: ME.invitePrice })}</p></div>
-    <button class="btn ghost" id="cancel">${t("cancel_invite")}</button>`;
-  bind();
-  const text = t("share_text");
-  document.getElementById("share").onclick = () => {
-    const url = `https://t.me/share/url?url=${encodeURIComponent(v.invite.link)}&text=${encodeURIComponent(text)}`;
+      <p class="muted center">${t("link_left", { h: left, n: ME.invitePrice })}</p></div>`;
+}
+function bindShare(v) {
+  const sh = document.getElementById("share");
+  if (sh) sh.onclick = () => {
+    const url = `https://t.me/share/url?url=${encodeURIComponent(v.invite.link)}&text=${encodeURIComponent(t("share_text"))}`;
     tg && tg.openTelegramLink ? tg.openTelegramLink(url) : window.open(url, "_blank");
   };
-  document.getElementById("copy").onclick = async () => { try { await navigator.clipboard.writeText(v.invite.link); toast(t("copied")); } catch (e) { toast(t("copy_fail")); } };
-  document.getElementById("cancel").onclick = async () => { await act("POST", `/games/${v.id}/cancel`); home(); };
+  const cp = document.getElementById("copy");
+  if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(v.invite.link); toast(t("copied")); } catch (e) { toast(t("copy_fail")); } };
+  const rn = document.getElementById("renew");
+  if (rn) rn.onclick = async () => gameScreen(v.id, await act("POST", `/games/${v.id}/renew`));
+  const cn = document.getElementById("cancel");
+  if (cn) cn.onclick = async () => { await act("POST", `/games/${v.id}/cancel`); home(); };
+}
+
+// Кто что уже сделал: ставка, о себе, угадывание.
+function progressCard(v) {
+  const row = (who, p) => `<li><b>${who}</b>: ${[["stake", t("pr_stake")], ["self", t("pr_self")], ["guess", t("pr_guess")]]
+    .map(([k, label]) => `${p && p[k] ? "✅" : "⬜"} ${label}`).join(" · ")}</li>`;
+  return `<div class="card"><ul class="stages">${row(t("wheel_you"), v.progress.me)}${row(v.partner ? esc(v.partner.name) : t("partner_word"), v.progress.partner)}</ul></div>`;
+}
+
+// Свою часть сделал, партнёр ещё не принял приглашение.
+function invitedView(v) {
+  $app.innerHTML = `${top("home")}<h1>${t("invite_title")}</h1>
+    ${shareCard(v, t("invite_text_done"))}
+    ${progressCard(v)}
+    ${v.invite ? `<button class="btn ghost" id="cancel">${t("cancel_invite")}</button>` : ""}`;
+  bind(); bindShare(v);
   poll(v);
 }
 
-// Подготовка: кто первый, ставки, согласие.
-function setupView(v) {
-  const S = ME.stakes;
-  const mine = v.stakes.me, theirs = v.stakes.partner;
+// Ждём партнёра: он выбирает ставку, отвечает о себе или угадывает.
+function waitView(v) {
   const pn = esc(v.partner.name);
-  const firstTxt = v.first === "me" ? t("first_me") : v.first === "partner" ? t("first_partner", { name: pn }) : t("first_none");
-  const stakeCards = Object.entries(S).map(([k, s]) => `<button class="stake ${mine && mine.type === k ? "on" : ""}" data-stake="${k}">
-      <b>${esc(s.title)}</b><small>${esc(s.sub)}</small></button>`).join("");
-  const amounts = mine && mine.type === "money" ? `<div class="chips" style="margin-top:10px">${S.money.amounts.map(a =>
-      `<button class="chip ${mine.amount === a ? "on" : ""}" data-amount="${a}">${a} ₽</button>`).join("")}</div>` : "";
-  const partnerStake = !theirs ? t("partner_choosing", { name: pn }) : theirs.hidden ? t("partner_hidden", { name: pn })
-    : t("partner_stakes", { name: pn, stake: esc(theirs.text) });
-  const ready = v.first && mine && theirs && !theirs.hidden;
-  $app.innerHTML = `${top("home")}<h1>${t("setup_title")}</h1>
-    <div class="card"><b>${t("who_first")}</b><p class="muted">${firstTxt}. ${t("first_hint")}</p>
-      <div class="chips"><button class="chip ${v.first === "me" ? "on" : ""}" data-first="me">${t("me")}</button>
-        <button class="chip ${v.first === "partner" ? "on" : ""}" data-first="partner">${pn}</button>
-        <button class="chip" data-first="random">${t("lot")}</button></div></div>
-    <div class="card"><b>${t("your_stake")}</b><p class="muted">${t("stake_hint")}</p>
-      <div class="stakes">${stakeCards}</div>${amounts}</div>
-    <div class="card"><p>${partnerStake}</p>
-      ${theirs && theirs.type === "wish18" ? `<button class="btn small secondary" id="veto">${t("ask_other")}</button>` : ""}</div>
-    <div class="card"><p>${v.confirmed.me ? t("you_agree") : t("you_not")} · ${v.confirmed.partner ? t("p_agree", { name: pn }) : t("p_not", { name: pn })}</p>
-      <p class="muted">${t("reset_hint")}</p>
-      <button class="btn" id="confirm" ${!ready || v.confirmed.me ? "disabled" : ""}>${t("confirm")}</button></div>`;
+  $app.innerHTML = `${top("home")}<h1>${t("partner_turn")}</h1>
+    <div class="card center"><div class="big" style="font-size:48px">⏳</div>
+      <p>${t(`w_${v.waitFor}`, { name: pn })}</p><p class="muted">${t("we_will_write")}</p></div>
+    ${stakesCard(v)}
+    ${progressCard(v)}`;
   bind();
-  const refresh = nv => setupOrNext(nv);
-  $app.querySelectorAll("[data-first]").forEach(b => b.onclick = async () => refresh(await act("POST", `/games/${v.id}/first`, { choice: b.dataset.first })));
-  $app.querySelectorAll("[data-stake]").forEach(b => b.onclick = async () => {
-    const type = b.dataset.stake;
-    if (S[type].adult && !v.ageConfirmed) return ageModal(async () => { v.ageConfirmed = true; refresh(await act("POST", `/games/${v.id}/stake`, { type })); });
-    refresh(await act("POST", `/games/${v.id}/stake`, { type, amount: type === "money" ? S.money.amounts[0] : undefined }));
-  });
-  $app.querySelectorAll("[data-amount]").forEach(b => b.onclick = async () => refresh(await act("POST", `/games/${v.id}/stake`, { type: "money", amount: Number(b.dataset.amount) })));
-  const veto = document.getElementById("veto");
-  if (veto) veto.onclick = async () => refresh(await act("POST", `/games/${v.id}/veto`));
-  document.getElementById("confirm").onclick = async () => {
-    const adult = [mine, theirs].some(s => s && s.type === "wish18");
-    const doIt = async () => { haptic("ok"); refresh(await act("POST", `/games/${v.id}/confirm`)); };
-    if (adult && !v.ageConfirmed) return ageModal(doIt);
-    doIt();
-  };
   poll(v);
 }
-const setupOrNext = nv => gameScreen(nv.id, nv);
+
+function stakesCard(v) {
+  const mine = v.stakes.me, theirs = v.stakes.partner, pn = v.partner ? esc(v.partner.name) : t("partner_word");
+  const ptxt = !theirs ? (v.partner ? t("partner_choosing", { name: pn }) : t("partner_not_joined")) : theirs.hidden ? t("partner_hidden", { name: pn })
+    : t("partner_stakes", { name: pn, stake: esc(theirs.text) });
+  return `<div class="card"><p>${t("your_stake_is", { stake: mine ? esc(mine.text) : "—" })}</p><p>${ptxt}</p></div>`;
+}
+
+// Шаг 1: своя ставка. Одно нажатие на плитку — и сразу к вопросам (у денег — ещё одно: сумма).
+const STAKE_ICON = { money: "💵", chore: "🧹", dinner: "🍝", wish18: "🔥" };
+function stakeView(v) {
+  const S = ME.stakes;
+  $app.innerHTML = `${top("home")}<h1 class="center">${t("stake_pick")}</h1>
+    <p class="muted center">${t("stake_hint")}</p>
+    <div class="stakes">${Object.entries(S).map(([k, s]) => `<button class="stake" data-stake="${k}">
+      <span class="icon">${STAKE_ICON[k] || "💘"}</span><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></button>`).join("")}</div>`;
+  bind();
+  const go = async (type, amount) => { haptic("ok"); gameScreen(v.id, await act("POST", `/games/${v.id}/stake`, { type, amount })); };
+  $app.querySelectorAll("[data-stake]").forEach(b => b.onclick = () => {
+    const type = b.dataset.stake;
+    if (type === "money") return amountView(v, go);
+    if (S[type].adult && !v.ageConfirmed) return ageModal(() => { v.ageConfirmed = true; go(type); });
+    go(type);
+  });
+}
+function amountView(v, go) {
+  $app.innerHTML = `${top("home")}<h1 class="center">${t("amount_title")}</h1>
+    ${ME.stakes.money.amounts.map(a => `<button class="btn big" data-amount="${a}">💵 ${a} ₽</button>`).join("")}
+    <button class="btn ghost" id="back">${t("back")}</button>`;
+  bind();
+  $app.querySelectorAll("[data-amount]").forEach(b => b.onclick = () => go("money", Number(b.dataset.amount)));
+  document.getElementById("back").onclick = () => stakeView(v);
+}
 
 function ageModal(onYes) {
   const bg = document.createElement("div");
@@ -305,23 +337,23 @@ function ageModal(onYes) {
   bg.querySelector("#yes").onclick = async () => { bg.remove(); await act("POST", "/age-confirm"); ME.user.ageConfirmed = true; onYes(); };
 }
 
-// Этапы: свой ход — экран мини-игры, ход партнёра — ожидание.
-async function playingView(v) {
-  const stageName = s => t(`stage_${s.who === "me" ? "me" : "p"}_${s.kind}`, { name: esc(v.partner.name) });
-  const list = v.stages.map((s, i) => `<li class="${i === v.stage.index ? "now" : s.done ? "done" : ""}">${i + 1}. ${stageName(s)}</li>`).join("");
-  if (v.stage.turn === "me") {
-    const mod = await import(`./games/${v.type}.js`);
-    return mod.playStage($app, v, {
-      api: (m, p, b) => act(m, `/games/${v.id}${p}`, b), haptic, toast, esc, t, header: top("home"), bind, fx: { guessFx, bump },
-      done: nv => { haptic("ok"); gameScreen(nv.id, nv); },
-    });
+// Свой ход: экран мини-игры (о себе или угадывание).
+async function playingView(v, ready) {
+  // Перед угадыванием — один экран-переход с большой кнопкой, как между уровнями в игре.
+  if (v.step === "guess" && !ready && !Object.keys(v.answers || {}).length) {
+    const pn = v.partner ? esc(v.partner.name) : t("partner_word").toLowerCase();
+    $app.innerHTML = `${top("home")}<div class="card hero level"><div class="big">🔮</div><h1>${t("guess_intro_title")}</h1>
+      <p>${t(v.liveCheck ? "guess_intro_live" : "guess_intro_later", { name: pn })}</p></div>
+      <button class="btn big" id="go">${t("go_btn")}</button>`;
+    bind();
+    document.getElementById("go").onclick = () => { haptic(); playingView(v, true); };
+    return;
   }
-  $app.innerHTML = `${top("home")}<h1>${t("partner_turn")}</h1>
-    <div class="card center"><div class="big" style="font-size:48px">⏳</div>
-      <p>${t("now_doing", { doing: stageName(v.stages[v.stage.index]) })}</p></div>
-    <div class="card"><b>${t("stages")}</b><ul class="stages">${list}</ul></div>`;
-  bind();
-  poll(v);
+  const mod = await import(`./games/${v.type}.js`);
+  return mod.playStage($app, v, {
+    api: (m, p, b) => act(m, `/games/${v.id}${p}`, b), haptic, toast, esc, t, header: top("home"), bind, fx: { guessFx, bump },
+    done: nv => { haptic("ok"); gameScreen(nv.id, nv); },
+  });
 }
 
 // ── Итог: рулетка, «угадай число», победитель ────────────────────────────
@@ -352,7 +384,7 @@ function finishedView(v) {
       <p>${t("tb_you", { g: r.tiebreak.myGuess, s: r.tiebreak.partnerSelf, d: r.tiebreak.myDist })}</p>
       <p>${t("tb_p", { name: pn, g: r.tiebreak.partnerGuess, s: r.tiebreak.mySelf, d: r.tiebreak.partnerDist })}</p></div>` : "";
   const opt = (qi, id) => { const o = (r.options[qi] || []).find(x => x.id === id); return o ? `${o.emoji || ""} ${esc(o.label)}` : "—"; };
-  const details = r.details.map((d, i) => `<div class="detail"><div>${i + 1}. ${esc(d.text)}<div class="muted">${t("you_guessed", { a: opt(i, d.myGuess), b: opt(i, d.partnerSelf) })}</div></div>
+  const details = r.details.map((d, i) => `<div class="detail list-item" data-review="${i}"><div>${i + 1}. ${esc(d.text)}<div class="muted">${t("you_guessed", { a: opt(i, d.myGuess), b: opt(i, d.partnerSelf) })}</div></div>
       <div class="${d.myHit ? "hit" : "miss"}">${d.myHit ? "✓" : "✗"}</div></div>`).join("");
   $app.innerHTML = `${top("home")}${head}${how}
     <div class="card"><div class="score"><div><b>${r.score.me}</b>${t("score_you")}</div><div><b>${r.score.partner}</b>${pn}</div></div>
@@ -361,15 +393,54 @@ function finishedView(v) {
     <div class="card center"><p class="prize">${prizeText(v)}</p>
       ${r.prizeDone ? `<p class="muted">${t("prize_got")}</p>` : r.winner === "me" ? `<button class="btn small secondary" id="prize">${t("prize_btn")}</button>` : ""}</div>
     ${needWheel ? `<button class="btn ghost" id="replay">${t("replay")}</button>` : ""}
-    <h2>${t("review")}</h2><div class="card">${details}</div>
+    <h2>${t("review")}</h2><button class="btn secondary" id="browse">${t("browse_btn")}</button><div class="card">${details}</div>
     <button class="btn" data-go="new:${v.type}">${t("play_again")}</button>`;
   bind();
   const p = document.getElementById("prize");
   if (p) p.onclick = async () => gameScreen(v.id, await act("POST", `/games/${v.id}/prize`));
   const rp = document.getElementById("replay");
   if (rp) rp.onclick = () => wheelView(v);
+  document.getElementById("browse").onclick = () => reviewView(v, 0, "me");
+  $app.querySelectorAll("[data-review]").forEach(el => el.onclick = () => reviewView(v, Number(el.dataset.review), "me"));
 }
 finishedView.revealed = {};
+
+// Листать вопросы после игры: что я угадал(а) про партнёра и что партнёр угадал(а) про меня.
+function reviewView(v, i, side) {
+  const r = v.result, d = r.details[i], opts = r.options[i] || [], pn = esc(v.partner.name);
+  const guessId = side === "me" ? d.myGuess : d.partnerGuess, rightId = side === "me" ? d.partnerSelf : d.mySelf;
+  const hit = side === "me" ? d.myHit : d.partnerHit;
+  const label = id => { const o = opts.find(x => x.id === id); return o ? `${o.emoji || ""} ${esc(o.label)}` : "—"; };
+  const pics = opts.length && opts.every(o => o.img);
+  const cls = o => o.id === guessId ? (hit ? "hit" : "miss") : o.id === rightId ? "right" : "";
+  const mark = o => o.id === guessId ? `<span class="mark">${hit ? "✓" : "✗"}</span>` : o.id === rightId ? `<span class="mark">✓</span>` : "";
+  const tiles = opts.map(o => `<div class="option locked ${pics ? "pic" : ""} ${cls(o)}">${mark(o)}
+      ${pics ? `<img src="${esc(o.img)}" alt="">` : `<span class="emoji">${o.emoji || ""}</span>`}<span class="label">${esc(o.label)}</span></div>`).join("");
+  const verdict = side === "me"
+    ? (hit ? t("rv_mine_hit", { name: pn }) : t("rv_mine_miss", { name: pn, b: label(rightId) }))
+    : (hit ? t("rv_their_hit", { name: pn }) : t("rv_their_miss", { name: pn, a: label(guessId), b: label(rightId) }));
+  $app.innerHTML = `${top("home")}
+    <div class="chips" style="margin-bottom:12px"><button class="chip ${side === "me" ? "on" : ""}" data-side="me">${t("tab_mine")}</button>
+      <button class="chip ${side === "partner" ? "on" : ""}" data-side="partner">${t("tab_theirs", { name: pn })}</button></div>
+    <div class="qhead"><span class="counter">${t("q_of", { i: i + 1, n: r.details.length })}</span><span class="${hit ? "hit" : "miss"}">${hit ? "✓" : "✗"}</span></div>
+    <div class="progress"><i style="width:${Math.round(((i + 1) / r.details.length) * 100)}%"></i></div>
+    <div class="qtext">${esc(d.text)}</div>
+    <p class="${hit ? "hit" : "miss"}">${verdict}</p>
+    <div class="options">${tiles}</div>
+    <div class="nav" style="margin-top:16px"><button class="btn secondary" id="rprev" ${i === 0 ? "disabled" : ""}>${t("back")}</button>
+      <button class="btn secondary" id="rnext" ${i === r.details.length - 1 ? "disabled" : ""}>${t("next")}</button></div>
+    <button class="btn ghost" id="toresult">${t("to_result")}</button>`;
+  bind();
+  $app.querySelectorAll("[data-side]").forEach(b => b.onclick = () => reviewView(v, i, b.dataset.side));
+  document.getElementById("rprev").onclick = () => i > 0 && reviewView(v, i - 1, side);
+  document.getElementById("rnext").onclick = () => i < r.details.length - 1 && reviewView(v, i + 1, side);
+  document.getElementById("toresult").onclick = () => finishedView(v);
+  // свайп влево/вправо — следующий/предыдущий вопрос
+  let x0 = null;
+  $app.ontouchstart = e => (x0 = e.touches[0].clientX);
+  $app.ontouchend = e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 60) { if (dx < 0 && i < r.details.length - 1) reviewView(v, i + 1, side); else if (dx > 0 && i > 0) reviewView(v, i - 1, side); } };
+}
 
 // Колесо крутится до угла, который заранее выбрал сервер; повтор показывает тот же исход.
 function wheelView(v) {
