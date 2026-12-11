@@ -395,3 +395,23 @@ test("если фото есть хотя бы у 4 вариантов, в иг�
     for (let s = 0; s < 50; s++) assert.ok(pickOptions(q, `g${s}`, qi).every(o => o.img), q.id);
   }
 });
+
+test("новая игра той же пары: другие варианты ответов, у обоих партнёров одинаковые", async () => {
+  const { planOptions } = await import("../src/games/know_me/index.js");
+  // две игры подряд по плану: во втором плане в каждом вопросе только новые варианты (в пуле 10, показываем 4)
+  const p1 = planOptions("base", "g1", []);
+  const p2 = planOptions("base", "g2", [p1]);
+  const { PACKS } = await import("../src/games/know_me/packs.js");
+  PACKS.base.questions.forEach((q, i) => {
+    const pool = q.options.filter(o => o.img).length >= 4 ? q.options.filter(o => o.img).length : q.options.length;
+    const overlap = p2[i].filter(id => p1[i].includes(id)).length;
+    assert.equal(overlap, Math.max(0, 8 - pool), q.id);
+  });
+  // через API: план сохраняется при принятии приглашения, партнёры видят одно и то же
+  const { call } = setup();
+  const id = await startGame(call);
+  const t = await call(TIM, "GET", `/games/${id}`), a = await call(ALINA, "GET", `/games/${id}`);
+  const ids = v => (v.questions || []).filter(q => q.options).map(q => q.options.map(o => o.id));
+  assert.equal(ids(t).length, 10, JSON.stringify(Object.keys(t)));
+  assert.deepEqual(ids(t), ids(a));
+});
