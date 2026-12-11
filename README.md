@@ -9,8 +9,19 @@ Telegram Mini App для пары: каждый отвечает на вопро
 Один Cloudflare Worker делает всё:
 - отдаёт экраны мини-приложения из `public/` (Workers Static Assets);
 - отвечает на запросы экранов (`/api/...`), проверяя подпись Telegram (`initData`);
-- принимает вебхук бота (`/tg`): `/start`, оплата Stars, `/paysupport`, `/terms`, команды владельца;
-- хранит всё в базе Cloudflare D1 (SQLite), схема — `migrations/0001_init.sql`.
+- принимает вебхук бота (`/tg`): `/start` (выбор языка флагами), `/language`, оплата Stars, `/paysupport`, `/terms`, команды владельца;
+- хранит всё в базе Cloudflare D1 (SQLite), схема — `migrations/` (0001 — основа, 0002 — языки).
+
+## Языки
+
+Русский, английский, турецкий, грузинский. При первом `/start` бот показывает 4 кнопки с флагами; выбор хранится в `users.lang`.
+Если язык не выбран — берётся язык Telegram (`language_code`), а мини-приложение при первом запуске само предлагает выбрать флаг.
+Сменить язык: `/language` в боте или кнопка с флагом в шапке приложения. Бот пишет уведомления каждому на его языке.
+
+- тексты бота, уведомлений, ошибок, ставок — `src/i18n.js`;
+- тексты экранов — `public/i18n.js`;
+- вопросы и варианты «Узнай меня» — `src/games/know_me/i18n.js` (по id темы и варианта; русский — в `packs.js`).
+  Тест `test/lang.test.mjs` падает, если у новой темы или варианта нет перевода.
 
 | Файл | Что внутри |
 |---|---|
@@ -50,7 +61,7 @@ node tools/dev-server.mjs
 4. `npm run db:migrate` — создать таблицы.
 5. В `wrangler.toml` заполнить `APP_URL` (адрес Worker), `BOT_USERNAME` (без @), `OWNER_ID` (ваш Telegram ID).
 6. `npx wrangler secret put BOT_TOKEN` и `npx wrangler secret put WEBHOOK_SECRET` (любая длинная строка из букв и цифр).
-7. `npm run deploy`, затем один раз открыть `https://<адрес-worker>/setup?key=<WEBHOOK_SECRET>`.
+7. `npm run deploy`, затем один раз открыть `https://<адрес-worker>/setup?key=<WEBHOOK_SECRET>` (после обновления с языками — открыть ещё раз: бот начнёт получать нажатия кнопок и получит меню на 4 языках).
 
 Команды владельца в боте: `/stats`, `/payments`, `/refund charge_id`, `/give ID N`, `/help`.
 
