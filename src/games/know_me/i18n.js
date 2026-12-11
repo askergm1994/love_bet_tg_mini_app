@@ -2,10 +2,14 @@
 // Русский — исходник в packs.js. Ключи: id темы и id варианта (как в packs.js).
 // Если темы или варианта здесь нет — игрок увидит русский текст (тест покажет, чего не хватает).
 
+// Марки машин на всех языках пишутся одинаково.
+const CARS = { mustang: "Ford Mustang", lamborghini: "Lamborghini Huracán", ferrari: "Ferrari F8 Tributo", mazda: "Mazda CX-5",
+  porsche: "Porsche 911", toyota: "Toyota Land Cruiser", tesla: "Tesla Model 3", mini: "Mini Cooper" };
+
 const BASE = {
   en: {
     car: ["Car", "Which car would you choose?", "Which car would {name} choose?", {
-      bmw: "BMW 5 Series", mercedes: "Mercedes-Benz E-Class" }],
+      ...CARS, bmw: "BMW 5 Series", mercedes: "Mercedes-Benz E-Class" }],
     kitchen: ["Kitchen", "Which kitchen would you choose?", "Which kitchen would {name} choose?", {
       classic: "Classic with wooden fronts", scandi: "Bright Scandinavian", loft: "Loft with a brick wall", modern: "Modern minimalism",
       provence: "Provence", island: "Large with an island", dark: "Dark high-tech", retro: "1960s retro", japandi: "Japanese style",
@@ -40,7 +44,7 @@ const BASE = {
   },
   tr: {
     car: ["Araba", "Hangi arabayı seçersin?", "{name} hangi arabayı seçer?", {
-      bmw: "BMW 5 Serisi", mercedes: "Mercedes-Benz E-Serisi" }],
+      ...CARS, bmw: "BMW 5 Serisi", mercedes: "Mercedes-Benz E-Serisi" }],
     kitchen: ["Mutfak", "Hangi mutfağı seçersin?", "{name} hangi mutfağı seçer?", {
       classic: "Ahşap kapaklı klasik", scandi: "Aydınlık İskandinav", loft: "Tuğla duvarlı loft", modern: "Modern minimalizm",
       provence: "Provence tarzı", island: "Adalı geniş mutfak", dark: "Koyu renkli hi-tech", retro: "60'lar retro", japandi: "Japon tarzı",
@@ -75,7 +79,7 @@ const BASE = {
   },
   ka: {
     car: ["ავტომობილი", "რომელ ავტომობილს აირჩევ?", "რომელ ავტომობილს აირჩევს {name}?", {
-      bmw: "BMW 5 სერია", mercedes: "Mercedes-Benz E-კლასი" }],
+      ...CARS, bmw: "BMW 5 სერია", mercedes: "Mercedes-Benz E-კლასი" }],
     kitchen: ["სამზარეულო", "როგორ სამზარეულოს აირჩევ?", "როგორ სამზარეულოს აირჩევს {name}?", {
       classic: "კლასიკური, ხის ფასადებით", scandi: "ნათელი სკანდინავიური", loft: "ლოფტი აგურის კედლით", modern: "თანამედროვე მინიმალიზმი",
       provence: "პროვანსი", island: "დიდი, კუნძულით", dark: "მუქი, ჰაი-ტეკის სტილში", retro: "60-იანების რეტრო", japandi: "იაპონური სტილი",
