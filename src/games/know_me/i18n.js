@@ -112,7 +112,7 @@ const BASE = {
   },
 };
 
-// Пакеты 2 и 3 пока без перевода: на других языках показываются по-русски.
+import { PACK_TR, PACK_NUMBER } from "./i18n_packs.js";
 
 export const TEXTS = {
   ru: { partner: "партнёр" },
@@ -129,14 +129,14 @@ export const TEXTS = {
 
 // Перевод темы: { title, self, guess, options: { id: label } } или null.
 export function questionText(lang, packId, q, index) {
-  if (packId === "base") {
-    const row = BASE[lang] && BASE[lang][q.id];
-    return row ? { title: row[0], self: row[1], guess: row[2], options: row[3] } : null;
-  }
+  const table = packId === "base" ? BASE : PACK_TR[packId];
+  const row = table && table[lang] && table[lang][q.id];
+  if (row) return { title: row[0], self: row[1], guess: row[2], options: row[3] };
   return null;
 }
 
 export function numberText(lang, packId) {
   if (packId === "base" && TEXTS[lang] && TEXTS[lang].number) return TEXTS[lang].number;
+  if (PACK_NUMBER[packId] && PACK_NUMBER[packId][lang]) return PACK_NUMBER[packId][lang];
   return null;
 }

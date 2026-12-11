@@ -37,12 +37,11 @@ test("у всех языков одинаковый набор текстов (�
   }
 });
 
-test("переведены все темы и все варианты базового набора", () => {
+test("переведены все темы и все варианты всех наборов", () => {
   const missing = [];
   for (const l of ["en", "tr", "ka"]) {
     assert.ok(TEXTS[l].title && TEXTS[l].description && TEXTS[l].number, l);
-    // пакеты 2 и 3 переведём после того, как Гасан утвердит русские тексты
-    for (const [pid, pack] of Object.entries({ base: PACKS.base })) pack.questions.forEach((q, i) => {
+    for (const [pid, pack] of Object.entries(PACKS)) pack.questions.forEach((q, i) => {
       const tr = questionText(l, pid, q, i);
       if (!tr) return missing.push(`${l}:${pid}:${q.id}`);
       for (const o of q.options) if (!tr.options[o.id]) missing.push(`${l}:${pid}:${q.id}:${o.id}`);
