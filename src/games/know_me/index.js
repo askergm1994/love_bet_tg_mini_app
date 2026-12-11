@@ -3,6 +3,28 @@
 // этапы, вопросы этапа, проверку ответа, счёт и тай-брейк.
 
 import { PACKS, OPTIONS_PER_QUESTION } from "./packs.js";
+import { TEXTS, questionText, numberText } from "./i18n.js";
+
+// Набор на нужном языке: те же id и порядок вариантов (от них зависит выбор 4 вариантов), другие тексты.
+const cache = {};
+function pack(packId, lang = "ru") {
+  const key = `${packId}:${lang}`;
+  if (cache[key]) return cache[key];
+  const src = PACKS[packId];
+  if (lang === "ru" || !TEXTS[lang]) return (cache[key] = src);
+  const num = numberText(lang, packId);
+  return (cache[key] = {
+    ...src,
+    title: (TEXTS[lang].packs || {})[packId] || src.title,
+    questions: src.questions.map((q, i) => {
+      const tr = questionText(lang, packId, q, i);
+      if (!tr) return q;
+      return { ...q, title: tr.title, self: tr.self, guess: tr.guess,
+               options: q.options.map(o => (tr.options[o.id] ? { ...o, label: tr.options[o.id] } : o)) };
+    }),
+    number: num ? { ...src.number, text: num[0], guess: num[1] } : src.number,
+  });
+}
 
 // Детерминированный выбор: для одной и той же игры (seed = id игры) и вопроса — всегда одни и те же
 // 4 варианта в одном порядке. Так оба игрока видят одинаковые варианты, а повторный запрос их не меняет.
@@ -22,7 +44,7 @@ export function pickOptions(question, seed, q) {
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   return pool.slice(0, OPTIONS_PER_QUESTION);
 }
-const fill = (text, name) => text.replace("{name}", name);
+const fill = (text, name) => text.replace("{name}", () => name);
 
 const NUMBER_Q = 10; // номер скрытого 11-го вопроса (считаем с нуля)
 
@@ -32,6 +54,12 @@ export default {
   description: "10 вопросов «что выберешь». Сначала каждый отвечает о себе, потом угадывает выбор партнёра.",
   price: 70,
   packs: PACKS,
+
+  // Название и описание на языке игрока.
+  info(lang) { const t = TEXTS[lang] || {}; return { title: t.title || this.title, description: t.description || this.description }; },
+  packTitle(packId, lang) { return pack(packId, lang).title; },
+  questionTitle(packId, q, lang) { const x = pack(packId, lang).questions[q]; return x ? x.title : ""; },
+  numberText(packId, lang) { return pack(packId, lang).number.text; },
 
   // 4 этапа: каждый отвечает о себе, затем каждый угадывает. Первый проходит каждый этап раньше.
   stages() {
@@ -44,22 +72,22 @@ export default {
   },
 
   // Вопросы этапа для игрока. partnerName нужен для угадывания, seed (id игры) — для выбора 4 вариантов из пула.
-  questions(packId, kind, partnerName, seed) {
-    const pack = PACKS[packId];
-    const who = partnerName || "партнёр";
-    const list = pack.questions.map((q, i) => ({
+  questions(packId, kind, partnerName, seed, lang = "ru") {
+    const p = pack(packId, lang);
+    const who = partnerName || (TEXTS[lang] || TEXTS.ru).partner;
+    const list = p.questions.map((q, i) => ({
       q: i, type: "choice", title: q.title, options: pickOptions(q, seed, i),
       text: kind === "guess" ? fill(q.guess, who) : q.self,
     }));
     list.push({
-      q: NUMBER_Q, type: "number", min: pack.number.min, max: pack.number.max, bonus: true,
-      text: kind === "guess" ? fill(pack.number.guess, who) : pack.number.text,
+      q: NUMBER_Q, type: "number", min: p.number.min, max: p.number.max, bonus: true,
+      text: kind === "guess" ? fill(p.number.guess, who) : p.number.text,
     });
     return list;
   },
 
   // Варианты, показанные в этой игре, по номерам вопросов — для разбора результата.
-  options(packId, seed) { return PACKS[packId].questions.map((q, i) => pickOptions(q, seed, i)); },
+  options(packId, seed, lang = "ru") { return pack(packId, lang).questions.map((q, i) => pickOptions(q, seed, i)); },
 
   questionCount(packId) { return PACKS[packId].questions.length + 1; },
 

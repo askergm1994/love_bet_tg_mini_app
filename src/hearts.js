@@ -10,11 +10,13 @@ const now = () => Date.now();
 export async function ensureUser(db, tg, startParam = "") {
   const name = String(tg.first_name || "").slice(0, 64);
   const username = tg.username ? String(tg.username).slice(0, 64) : null;
+  const tgLang = tg.language_code ? String(tg.language_code).slice(0, 16) : null;
   const existing = await one(db, "SELECT * FROM users WHERE id = ?", tg.id);
   if (existing) {
-    if (existing.first_name !== name || existing.username !== username)
-      await stmt(db, "UPDATE users SET first_name = ?, username = ? WHERE id = ?", name, username, tg.id).run();
-    return { ...existing, first_name: name, username };
+    const lang = tgLang || existing.tg_lang;
+    if (existing.first_name !== name || existing.username !== username || existing.tg_lang !== lang)
+      await stmt(db, "UPDATE users SET first_name = ?, username = ?, tg_lang = ? WHERE id = ?", name, username, lang, tg.id).run();
+    return { ...existing, first_name: name, username, tg_lang: lang };
   }
   let referredBy = null;
   const m = /^inv_([A-Za-z0-9]+)$/.exec(startParam || "");
@@ -24,12 +26,15 @@ export async function ensureUser(db, tg, startParam = "") {
   }
   const t = now();
   await db.batch([
-    stmt(db, "INSERT OR IGNORE INTO users (id, first_name, username, hearts, referred_by, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      tg.id, name, username, HEARTS.start, referredBy, t),
+    stmt(db, "INSERT OR IGNORE INTO users (id, first_name, username, hearts, referred_by, tg_lang, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      tg.id, name, username, HEARTS.start, referredBy, tgLang, t),
     stmt(db, "INSERT INTO ledger (user_id, delta, reason, created_at) SELECT ?, ?, 'start', ? WHERE changes() = 1", tg.id, HEARTS.start, t),
   ]);
   return one(db, "SELECT * FROM users WHERE id = ?", tg.id);
 }
+
+// Сохранить выбранный язык (ru / en / tr / ka).
+export const setLang = (db, uid, lang) => stmt(db, "UPDATE users SET lang = ? WHERE id = ?", lang, uid).run();
 
 export const owned = async (db, uid) => (await all(db, "SELECT item FROM purchases WHERE user_id = ?", uid)).map(r => r.item);
 
@@ -46,7 +51,7 @@ export async function dailyBonus(db, uid) {
       HEARTS.daily, day, uid, day),
     stmt(db, "INSERT INTO ledger (user_id, delta, reason, ref, created_at) SELECT ?, ?, 'daily', ?, ? WHERE changes() = 1", uid, HEARTS.daily, day, now()),
   ]);
-  if (!r[0].meta.changes) fail("bonus_taken", "Сегодняшний бонус уже получен. Загляни завтра!");
+  if (!r[0].meta.changes) fail("bonus_taken", "e_bonus_taken");
   return HEARTS.daily;
 }
 
@@ -62,10 +67,10 @@ export function itemPrice(item) {
 
 export async function buy(db, uid, item) {
   const price = itemPrice(item);
-  if (price == null) fail("bad_item", "Такого товара нет.");
+  if (price == null) fail("bad_item", "e_bad_item");
   const [kind, id] = item.split(":");
   if (kind === "pack" && !(await owned(db, uid)).includes(gameItem(id)))
-    fail("need_game", "Сначала купи саму викторину.");
+    fail("need_game", "e_buy_game_first");
   const t = now();
   // Покупка записывается, только если хватает сердечек и её ещё нет; списание — только вслед за записью.
   const r = await db.batch([
@@ -75,8 +80,8 @@ export async function buy(db, uid, item) {
     stmt(db, "INSERT INTO ledger (user_id, delta, reason, ref, created_at) SELECT ?, ?, 'buy', ?, ? WHERE changes() = 1", uid, -price, item, t),
   ]);
   if (!r[0].meta.changes) {
-    if ((await owned(db, uid)).includes(item)) fail("owned", "Это уже куплено.");
-    fail("no_hearts", "Не хватает сердечек.");
+    if ((await owned(db, uid)).includes(item)) fail("owned", "e_owned");
+    fail("no_hearts", "e_no_hearts");
   }
   return item;
 }
@@ -98,12 +103,12 @@ export async function creditStars(db, uid, chargeId, payload, stars) {
 }
 
 // Каталог для экрана: мини-игры, их наборы и что из этого куплено.
-export function catalog(ownedItems) {
+export function catalog(ownedItems, lang) {
   return Object.values(GAMES).map(g => ({
-    id: g.id, title: g.title, description: g.description, price: g.price,
+    id: g.id, ...g.info(lang), price: g.price,
     owned: ownedItems.includes(gameItem(g.id)),
     packs: Object.values(g.packs).map(p => ({
-      id: p.id, title: p.title, price: p.price,
+      id: p.id, title: g.packTitle(p.id, lang), price: p.price,
       owned: p.price === 0 || ownedItems.includes(packItem(g.id, p.id)),
     })),
   }));

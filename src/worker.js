@@ -2,7 +2,8 @@
 import { verifyInitData } from "./auth.js";
 import { AppError, one } from "./db.js";
 import { HEARTS, HEART_PACKS, STAKES, moscowDay } from "./config.js";
-import { ensureUser, owned, dailyBonus, buy, catalog } from "./hearts.js";
+import { ensureUser, owned, dailyBonus, buy, catalog, setLang } from "./hearts.js";
+import { t, normLang, userLang, isLang } from "./i18n.js";
 import * as shell from "./shell.js";
 import { onUpdate, sendNotifications, createStarsInvoice, setup } from "./bot.js";
 
@@ -23,11 +24,13 @@ async function authenticate(req, env) {
   return null;
 }
 
-async function api(req, env, ctx, url) {
+async function api(req, env, ctx, url, state) {
   const db = env.DB;
   const auth = await authenticate(req, env);
-  if (!auth) return json({ error: "auth", message: "Откройте игру из Telegram." }, 401);
+  if (!auth) return json({ error: "auth", message: t(state.lang, "e_auth") }, 401);
   const user = await ensureUser(db, auth.user, auth.startParam);
+  const langChosen = isLang(user.lang);
+  user.lang = state.lang = userLang(user); // дальше user.lang — язык, на котором показываем всё этому игроку
   const body = req.method === "POST" ? await req.json().catch(() => ({})) : {};
   const path = url.pathname.replace(/^\/api/, "");
   const parts = path.split("/").filter(Boolean);
@@ -37,23 +40,31 @@ async function api(req, env, ctx, url) {
   if (path === "/me" && req.method === "GET") {
     const me = await one(db, "SELECT * FROM users WHERE id = ?", user.id);
     return json({
-      user: { id: me.id, name: me.first_name, hearts: me.hearts, ageConfirmed: !!me.age_confirmed },
+      user: { id: me.id, name: me.first_name, hearts: me.hearts, ageConfirmed: !!me.age_confirmed, lang: user.lang, langChosen },
       bonusAvailable: me.last_bonus_day !== moscowDay(), bonus: HEARTS.daily, invitePrice: HEARTS.invite,
-      catalog: catalog(await owned(db, user.id)), heartPacks: HEART_PACKS, stakes: STAKES,
-      games: await shell.listGames(db, user.id), startParam: auth.startParam || "",
+      catalog: catalog(await owned(db, user.id), user.lang), heartPacks: HEART_PACKS,
+      stakes: Object.fromEntries(Object.entries(STAKES).map(([k, s]) => [k, { ...s, title: t(user.lang, `stake_${k}`), sub: t(user.lang, `stake_${k}_sub`) }])),
+      games: await shell.listGames(db, user.id, user.lang), startParam: auth.startParam || "",
     });
+  }
+  // Сменить язык (кнопка с флагом в приложении)
+  if (path === "/lang" && req.method === "POST") {
+    const lang = String(body.lang || "");
+    if (!isLang(lang)) return json({ error: "bad_lang", message: t(user.lang, "e_bad_lang") }, 400);
+    await setLang(db, user.id, lang);
+    return json({ lang });
   }
   if (path === "/bonus" && req.method === "POST") return json({ added: await dailyBonus(db, user.id) });
   if (path === "/buy" && req.method === "POST") return json({ item: await buy(db, user.id, String(body.item || "")) });
   if (path === "/stars-invoice" && req.method === "POST") {
-    const r = await createStarsInvoice(env, user.id, String(body.pack || ""));
-    return r.error ? json({ error: r.error, message: "Не удалось создать счёт. Попробуйте позже." }, 502) : json(r);
+    const r = await createStarsInvoice(env, user.id, String(body.pack || ""), user.lang);
+    return r.error ? json({ error: r.error, message: t(user.lang, "e_invoice") }, 502) : json(r);
   }
   if (path === "/age-confirm" && req.method === "POST") { await shell.ageConfirm(db, user); return json({ ok: true }); }
 
   // Приглашения
   if (parts[0] === "invite" && parts[1]) {
-    if (parts.length === 2 && req.method === "GET") return json(await shell.inviteInfo(db, env, parts[1], user.id));
+    if (parts.length === 2 && req.method === "GET") return json(await shell.inviteInfo(db, env, parts[1], user.id, user.lang));
     if (parts[2] === "accept" && req.method === "POST") return send(await shell.accept(db, env, user, parts[1]));
   }
 
@@ -61,7 +72,7 @@ async function api(req, env, ctx, url) {
   if (path === "/games" && req.method === "POST") return send(await shell.createGame(db, env, user, { type: String(body.type || ""), pack: String(body.pack || "base") }));
   if (parts[0] === "games" && parts[1]) {
     const id = parts[1], action = parts[2];
-    if (!action && req.method === "GET") return json(await shell.view(db, env, id, user.id));
+    if (!action && req.method === "GET") return json(await shell.view(db, env, id, user.id, user.lang));
     if (req.method === "POST") {
       switch (action) {
         case "first": return send(await shell.chooseFirst(db, env, user, id, String(body.choice || "")));
@@ -76,17 +87,19 @@ async function api(req, env, ctx, url) {
       }
     }
   }
-  return json({ error: "not_found", message: "Нет такого запроса." }, 404);
+  return json({ error: "not_found", message: t(user.lang, "e_no_route") }, 404);
 }
 
 export async function handle(req, env, ctx) {
   const url = new URL(req.url);
   if (url.pathname.startsWith("/api/")) {
-    try { return await api(req, env, ctx, url); }
+    // Пока игрок не известен — язык из заголовка X-Lang (его шлёт приложение).
+    const state = { lang: normLang(req.headers.get("x-lang")) };
+    try { return await api(req, env, ctx, url, state); }
     catch (e) {
-      if (e instanceof AppError) return json({ error: e.code, message: e.message }, e.status);
+      if (e instanceof AppError) return json({ error: e.code, message: t(state.lang, e.key, e.vars) }, e.status);
       console.log("api error", e && e.stack || e);
-      return json({ error: "server", message: "Что-то пошло не так. Попробуйте ещё раз." }, 500);
+      return json({ error: "server", message: t(state.lang, "e_server") }, 500);
     }
   }
   if (url.pathname === "/tg" && req.method === "POST") {
