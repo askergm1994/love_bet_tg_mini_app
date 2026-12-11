@@ -112,19 +112,16 @@ const BASE = {
   },
 };
 
-import { PACK_TR, PACK_NUMBER } from "./i18n_packs.js";
+import { PACK_TR } from "./i18n_packs.js";
 
 export const TEXTS = {
   ru: { partner: "партнёр" },
   en: { partner: "your partner", title: "Know Me", description: "10 “what would you choose” questions. First each of you answers about yourself, then guesses your partner's choice.",
-        packs: { base: "Base set", pack2: "Lifestyle", pack3: "Just the two of us" },
-        number: ["How many countries would you like to visit in your life?", "How many countries would {name} like to visit in their life?"] },
+        packs: { base: "Base set", pack2: "Lifestyle", pack3: "Just the two of us" } },
   tr: { partner: "partnerin", title: "Beni Tanı", description: "10 “hangisini seçersin” sorusu. Önce her biriniz kendinizle ilgili cevap verir, sonra partnerinizin seçimini tahmin eder.",
-        packs: { base: "Temel set", pack2: "Yaşam tarzı", pack3: "Biz ikimiz" },
-        number: ["Hayatın boyunca kaç ülke gezmek istersin?", "{name} hayatı boyunca kaç ülke gezmek ister?"] },
+        packs: { base: "Temel set", pack2: "Yaşam tarzı", pack3: "Biz ikimiz" } },
   ka: { partner: "პარტნიორი", title: "გამიცანი", description: "10 კითხვა „რას აირჩევდი“. ჯერ თითოეული პასუხობს საკუთარ თავზე, შემდეგ კი გამოიცნობს პარტნიორის არჩევანს.",
-        packs: { base: "საბაზისო ნაკრები", pack2: "ცხოვრების სტილი", pack3: "ჩვენ ორნი" },
-        number: ["რამდენი ქვეყნის მონახულება გინდა ცხოვრებაში?", "რამდენ ქვეყანას მოინახულებდა ცხოვრებაში {name}?"] },
+        packs: { base: "საბაზისო ნაკრები", pack2: "ცხოვრების სტილი", pack3: "ჩვენ ორნი" } },
 };
 
 // Перевод темы: { title, self, guess, options: { id: label } } или null.
@@ -132,11 +129,5 @@ export function questionText(lang, packId, q, index) {
   const table = packId === "base" ? BASE : PACK_TR[packId];
   const row = table && table[lang] && table[lang][q.id];
   if (row) return { title: row[0], self: row[1], guess: row[2], options: row[3] };
-  return null;
-}
-
-export function numberText(lang, packId) {
-  if (packId === "base" && TEXTS[lang] && TEXTS[lang].number) return TEXTS[lang].number;
-  if (PACK_NUMBER[packId] && PACK_NUMBER[packId][lang]) return PACK_NUMBER[packId][lang];
   return null;
 }

@@ -383,7 +383,7 @@ function finishedView(v) {
     : r.winner === "me" ? `<div class="confetti">🏆</div><h1 class="center">${t("you_won")}</h1>`
     : `<div class="confetti">💐</div><h1 class="center">${t("partner_won", { name: pn })}</h1>`;
   const how = r.outcome === "score" ? "" : r.outcome === "roulette" ? `<p class="muted center">${t("by_roulette")}</p>`
-    : `<p class="muted center">${t("by_number")}</p>`;
+    : `<p class="muted center">${t(r.tiebreak ? "by_number" : "by_draw")}</p>`; // by_number — только у старых игр с «угадай число»
   const tb = r.tiebreak ? `<div class="card"><b>${t("guess_number")}</b><p class="muted">${esc(r.tiebreak.text)}</p>
       <p>${t("tb_you", { g: r.tiebreak.myGuess, s: r.tiebreak.partnerSelf, d: r.tiebreak.myDist })}</p>
       <p>${t("tb_p", { name: pn, g: r.tiebreak.partnerGuess, s: r.tiebreak.mySelf, d: r.tiebreak.partnerDist })}</p></div>` : "";

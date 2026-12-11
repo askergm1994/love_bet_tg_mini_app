@@ -38,7 +38,7 @@ async function answerAll(call, who, gameId, pick) {
   assert.ok(["self", "guess"].includes(v.step), `${who.name} должен отвечать, а шаг ${v.step}`);
   for (const q of v.questions) {
     // в тестах выбираем вариант по позиции: «a» — первый из 4 показанных, «d» — последний
-    const value = q.type === "number" ? pick.number : slot(q, pick.choice(q.q));
+    const value = slot(q, pick.choice(q.q));
     const r = await call(who, "POST", `/games/${gameId}/answer`, { q: q.q, value });
     assert.equal(r.ok, true, JSON.stringify(r));
   }
@@ -163,7 +163,7 @@ test("полная игра: создатель проходит обе част
   // Тимур о себе: всегда «a», число 30 — партнёра ещё нет
   assert.equal((await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: "z" })).error, "bad_answer");
   assert.equal((await call(TIM, "POST", `/games/${id}/finish-stage`)).error, "incomplete");
-  const s1 = await answerAll(call, TIM, id, { choice: () => "a", number: 30 });
+  const s1 = await answerAll(call, TIM, id, { choice: () => "a" });
   assert.equal(s1.step, "guess", "угадывать можно сразу");
   assert.equal(s1.liveCheck, false);
   // Тимур угадывает до того, как Алина ответила: проверки сразу нет, итог покажет
@@ -171,7 +171,7 @@ test("полная игра: создатель проходит обе част
   assert.match(tg.questions[0].text, /партнёр/); // догадка про партнёра, который ещё не принял
   const early = await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: slot(tg.questions[0], "c") });
   assert.equal(early.hit, undefined);
-  const s2 = await answerAll(call, TIM, id, { choice: q => (q > 0 && q < 8 ? "b" : "c"), number: 40 });
+  const s2 = await answerAll(call, TIM, id, { choice: q => (q > 0 && q < 8 ? "b" : "c") });
   assert.equal(s2.step, "invite", "своя часть готова — ждём партнёра");
   assert.ok(s2.invite.link);
   assert.deepEqual(s2.progress.me, { stake: true, self: true, guess: true });
@@ -181,7 +181,7 @@ test("полная игра: создатель проходит обе част
   assert.equal((await call(ALINA, "POST", `/games/${id}/answer`, { q: 0, value: "a" })).error, "not_your_turn");
   await call(ALINA, "POST", `/games/${id}/stake`, { type: "dinner" });
   // Алина о себе: «b», 40
-  await answerAll(call, ALINA, id, { choice: () => "b", number: 40 });
+  await answerAll(call, ALINA, id, { choice: () => "b" });
   // Алина угадывает: ответы Тимура уже есть — каждая догадка проверяется сразу
   const ag = await call(ALINA, "GET", `/games/${id}`);
   assert.equal(ag.liveCheck, true);
@@ -193,7 +193,7 @@ test("полная игра: создатель проходит обе част
   assert.deepEqual({ ...hit, http: undefined }, { http: undefined, ok: true, hit: true });
   // «угадай число» не проверяется сразу
   assert.equal((await call(ALINA, "POST", `/games/${id}/answer`, { q: 10, value: 30 })).hit, undefined);
-  const af = await answerAll(call, ALINA, id, { choice: q => (q === 0 ? "c" : q < 4 ? "a" : "d"), number: 30 });
+  const af = await answerAll(call, ALINA, id, { choice: q => (q === 0 ? "c" : q < 4 ? "a" : "d") });
   // итог сразу, как только оба прошли обе части
   assert.equal(af.status, "finished");
   const fin = await call(TIM, "GET", `/games/${id}`);
@@ -220,21 +220,21 @@ test("полная игра: создатель проходит обе част
 });
 
 // Ничья по счёту: доводим игру до последнего этапа и завершаем его с заданным случайным числом.
-async function tieGame(call, env, rnd, numbers) {
+async function tieGame(call, env, rnd) {
   const id = await startGame(call);
-  await answerAll(call, TIM, id, { choice: () => "a", number: numbers.timSelf });
-  await answerAll(call, ALINA, id, { choice: () => "b", number: numbers.aliSelf });
-  await answerAll(call, TIM, id, { choice: q => (q < 5 ? "b" : "c"), number: numbers.timGuess });
+  await answerAll(call, TIM, id, { choice: () => "a" });
+  await answerAll(call, ALINA, id, { choice: () => "b" });
+  await answerAll(call, TIM, id, { choice: q => (q < 5 ? "b" : "c") });
   const v = await call(ALINA, "GET", `/games/${id}`);
   for (const q of v.questions)
-    await call(ALINA, "POST", `/games/${id}/answer`, { q: q.q, value: q.type === "number" ? numbers.aliGuess : slot(q, q.q < 5 ? "a" : "d") });
+    await call(ALINA, "POST", `/games/${id}/answer`, { q: q.q, value: slot(q, q.q < 5 ? "a" : "d") });
   await shell.finishStage(env.DB, env, { id: ALINA.id, first_name: "Алина" }, id, () => rnd);
   return [await call(TIM, "GET", `/games/${id}`), await call(ALINA, "GET", `/games/${id}`)];
 }
 
 test("ничья → рулетка выбирает имя (45/45), оба видят один и тот же угол", async () => {
   const { env, call } = setup();
-  const [t, a] = await tieGame(call, env, 0.2, { timSelf: 1, aliSelf: 1, timGuess: 1, aliGuess: 1 });
+  const [t, a] = await tieGame(call, env, 0.2);
   assert.deepEqual(t.result.score, { me: 5, partner: 5 });
   assert.equal(t.result.outcome, "roulette");
   assert.equal(t.result.roulette.landed, "first");
@@ -244,27 +244,20 @@ test("ничья → рулетка выбирает имя (45/45), оба ви
   assert.equal(t.result.roulette.angle, 72);
   assert.equal(t.result.roulette.sectors[0].label, "Тимур");
   const s2 = setup();
-  const [t2] = await tieGame(s2.call, s2.env, 0.6, { timSelf: 1, aliSelf: 1, timGuess: 1, aliGuess: 1 });
+  const [t2] = await tieGame(s2.call, s2.env, 0.6);
   assert.equal(t2.result.roulette.landed, "second");
   assert.equal(t2.result.winner, "partner");
 });
 
-test("ничья → «Ничья» на рулетке → «угадай число», кто ближе", async () => {
+test("ничья → «Ничья» на рулетке → сразу «Победила любовь», без вопроса-числа", async () => {
   const s = setup();
-  const [t] = await tieGame(s.call, s.env, 0.95, { timSelf: 30, aliSelf: 50, timGuess: 45, aliGuess: 10 });
+  const [t, a] = await tieGame(s.call, s.env, 0.95);
   assert.equal(t.result.roulette.landed, "draw");
-  assert.equal(t.result.outcome, "tiebreak");
-  // Тимур ошибся на 5, Алина на 20
-  assert.equal(t.result.tiebreak.myDist, 5);
-  assert.equal(t.result.winner, "me");
-});
-
-test("ничья → «Ничья» → одинаково близко → «Победила любовь»", async () => {
-  const s = setup();
-  const [t, a] = await tieGame(s.call, s.env, 0.91, { timSelf: 30, aliSelf: 50, timGuess: 40, aliGuess: 40 });
   assert.equal(t.result.outcome, "love");
   assert.equal(t.result.winner, null);
   assert.equal(a.result.outcome, "love");
+  assert.ok(!t.result.tiebreak);
+  assert.equal(t.result.details.length, 10); // только 10 вопросов, 11-го числового нет
 });
 
 test("ежедневный бонус — раз в день", async () => {
@@ -325,8 +318,8 @@ test("в игре 4 варианта из пула, одинаковые для 
   await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: q0.options[0].id });
   await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: q0.options[2].id });
   assert.equal((await call(TIM, "GET", `/games/${id}`)).answers[0], q0.options[2].id);
-  await answerAll(call, TIM, id, { choice: () => "a", number: 3 });
-  await answerAll(call, ALINA, id, { choice: () => "b", number: 3 });
+  await answerAll(call, TIM, id, { choice: () => "a" });
+  await answerAll(call, ALINA, id, { choice: () => "b" });
   const g = await call(TIM, "GET", `/games/${id}`);
   assert.deepEqual(g.questions.map(q => q.options), t1.questions.map(q => q.options)); // угадывающий видит те же варианты
   assert.match(g.questions[0].text, /Алина\?$/); // вопрос про партнёра, с её именем

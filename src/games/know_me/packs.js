@@ -1,5 +1,5 @@
 // Наборы вопросов «Узнай меня».
-// Набор = 10 тем «что выберешь» + 1 числовой вопрос (11-й, скрытый — нужен только при ничьей).
+// Набор = 10 тем «что выберешь».
 // У каждой темы пул из 6+ вариантов; в каждой игре сервер берёт из пула 4 случайных
 // (одни и те же для обоих игроков — см. pickOptions в index.js).
 // Новый набор вопросов = новые темы, а не новые варианты к старым.
@@ -132,7 +132,7 @@ export const PACKS = {
       { id: "fruit", label: "Фрукты", emoji: "🍓", img: "/img/know_me/dessert/fruit.webp" },
       { id: "pancakes", label: "Блины со сгущёнкой", emoji: "🥞", img: "/img/know_me/dessert/pancakes.webp" },
     ] },
-  ], number: { text: "Сколько стран ты хочешь посетить за жизнь?", guess: "Сколько стран хочет посетить за жизнь {name}?", min: 0, max: 200 } },
+  ] },
 
   // дополнительный пакет за 30 ♥
   pack2: { id: "pack2", title: "Стиль жизни", price: 30, questions: [
@@ -256,7 +256,7 @@ export const PACKS = {
       { id: "blogger", label: "Блогер", emoji: "📱" },
       { id: "designer", label: "Дизайнер", emoji: "✏️", img: "/img/know_me/pack2/job/designer.webp" },
     ] },
-  ], number: { text: "Сколько часов в день ты проводишь в телефоне?", guess: "Сколько часов в день проводит в телефоне {name}?", min: 0, max: 24 } },
+  ] },
 
   // дополнительный пакет за 30 ♥
   pack3: { id: "pack3", title: "Мы вдвоём", price: 30, questions: [
@@ -380,6 +380,6 @@ export const PACKS = {
       { id: "gadget", label: "Новый гаджет", emoji: "📱", img: "/img/know_me/pack3/surprise/gadget.webp" },
       { id: "dayoff", label: "День без забот", emoji: "☀️", img: "/img/know_me/pack3/surprise/dayoff.webp" },
     ] },
-  ], number: { text: "Сколько детей ты хочешь?", guess: "Сколько детей хочет {name}?", min: 0, max: 10 } },
+  ] },
 
 };

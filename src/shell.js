@@ -276,10 +276,7 @@ export async function computeResult(db, g, game, rnd = secureRandom) {
   // Угол стрелки на колесе (0–360°): сектора идут подряд в порядке ROULETTE, так анимация совпадает с исходом.
   res.roulette = { sectors: ROULETTE, landed, angle: Math.round(u * 360 * 100) / 100 };
   if (landed !== "draw") { res.outcome = "roulette"; res.winner = landed === "first" ? aId : bId; return res; }
-  const tb = game.tiebreak(g.pack, a, b, optSel(g));
-  res.tiebreak = tb;
-  if (tb.winner) { res.outcome = "tiebreak"; res.winner = tb.winner === "a" ? aId : bId; }
-  else res.outcome = "love"; // «Победила любовь»: каждый выполняет свою ставку для партнёра
+  res.outcome = "love"; // «Ничья» на рулетке → «Победила любовь»: каждый выполняет свою ставку для партнёра
   return res;
 }
 
@@ -377,7 +374,7 @@ export async function view(db, env, gameId, uid, lang) {
           who: s.key === "draw" ? null : (s.key === "first" ? r.a : r.b) === uid ? "me" : "partner" })),
       } : null,
       tiebreak: r.tiebreak ? {
-        text: game.numberText(g.pack, lang, optSel(g)) || r.tiebreak.text,
+        text: r.tiebreak.text, // только у старых игр, где был вопрос «угадай число»
         myGuess: mineIsA ? r.tiebreak.aGuess : r.tiebreak.bGuess, partnerSelf: mineIsA ? r.tiebreak.bSelf : r.tiebreak.aSelf,
         partnerGuess: mineIsA ? r.tiebreak.bGuess : r.tiebreak.aGuess, mySelf: mineIsA ? r.tiebreak.aSelf : r.tiebreak.bSelf,
         myDist: mineIsA ? r.tiebreak.aDist : r.tiebreak.bDist, partnerDist: mineIsA ? r.tiebreak.bDist : r.tiebreak.aDist,
