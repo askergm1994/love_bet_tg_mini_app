@@ -3,7 +3,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.environ.get('CONTENT_WORK', os.path.join(HERE, '.work'))  # скачанные исходники (не в git)
 import sys, os, json
 sys.path.insert(0, HERE)
-from content import TOPICS
+from content import TOPICS, PACKS_EXTRA
 REPO = sys.argv[1]
 js = lambda v: json.dumps(v, ensure_ascii=False)
 lines = []
@@ -15,6 +15,21 @@ for tid, title, s, g, opts in TOPICS:
         lines.append(f'      {{ id: {js(oid)}, label: {js(label)}, emoji: {js(emoji)}{extra} }},')
     lines.append('    ] },')
 base = "\n".join(lines)
+ex = []
+for pid, ptitle, price, num, topics in PACKS_EXTRA:
+    ex.append(f'  // дополнительный пакет за {price} ♥')
+    ex.append(f'  {pid}: {{ id: {js(pid)}, title: {js(ptitle)}, price: {price}, questions: [')
+    for tid, title, s_, g, opts in topics:
+        ex.append(f'    {{ id: {js(tid)}, title: {js(title)}, self: {js(s_)}, guess: {js(g)}, options: [')
+        for o in opts:
+            oid, label, emoji = o[0], o[1], o[2]
+            img = f"img/know_me/{pid}/{tid}/{oid}.webp"
+            extra_img = f", img: {js('/' + img)}" if os.path.exists(f"{REPO}/public/{img}") else ""
+            ex.append(f'      {{ id: {js(oid)}, label: {js(label)}, emoji: {js(emoji)}{extra_img} }},')
+        ex.append('    ] },')
+    ex.append(f'  ], number: {{ text: {js(num[0])}, guess: {js(num[1])}, min: {num[2]}, max: {num[3]} }} }},')
+    ex.append('')
+extra = "\n".join(ex)
 open(f"{REPO}/src/games/know_me/packs.js", "w").write(f'''// Наборы вопросов «Узнай меня».
 // Набор = 10 тем «что выберешь» + 1 числовой вопрос (11-й, скрытый — нужен только при ничьей).
 // У каждой темы пул из 6+ вариантов; в каждой игре сервер берёт из пула 4 случайных
@@ -32,18 +47,7 @@ export const PACKS = {{
 {base}
   ], number: {{ text: "Сколько стран ты хочешь посетить за жизнь?", guess: "Сколько стран хочет посетить за жизнь {{name}}?", min: 0, max: 200 }} }},
 
-  // дополнительный набор за 30 ♥ — ПОКА ЗАГЛУШКА: темы придумаем отдельно
-  pack2: {{ id: "pack2", title: "Набор 2", price: 30, questions: [
-    ["Сезон", ["❄️", "🌸", "☀️", "🍂", "🌧️", "🌈"]], ["Спорт", ["⚽", "🎾", "🏊", "🧘", "🚴", "🥊"]],
-    ["Фильм", ["😂", "😱", "💘", "🚀", "🕵️", "🧙"]], ["Музыка", ["🎸", "🎹", "🎧", "🎻", "🎤", "🥁"]],
-    ["Фрукт", ["🍓", "🍌", "🍉", "🍍", "🥭", "🍒"]], ["Цвет", ["🔴", "🔵", "🟢", "🟡", "🟣", "⚫"]],
-    ["Транспорт", ["🚲", "🛵", "🚂", "⛵", "🚁", "🚗"]], ["Выходной", ["🛌", "🎮", "🛍️", "🏞️", "🎨", "🧹"]],
-    ["Цветы", ["🌹", "🌷", "🌻", "🌼", "💮", "🪻"]], ["Перекус", ["🍿", "🥨", "🧀", "🍫", "🥜", "🍪"]],
-  ].map(([title, emojis], i) => ({{
-    id: `p2_${{i}}`, title, self: `${{title}}: что выберешь ты? (заглушка)`, guess: `${{title}}: что выберет {{name}}? (заглушка)`,
-    options: emojis.map((emoji, j) => ({{ id: `o${{j}}`, label: `${{title}} ${{j + 1}}`, emoji }})),
-  }})),
-  number: {{ text: "Сколько минут ты готов(а) ждать опоздание партнёра? (заглушка)", guess: "Сколько минут готов(а) ждать опоздание {{name}}? (заглушка)", min: 0, max: 180 }} }},
+{extra}
 }};
 ''')
 print("ok")

@@ -112,49 +112,31 @@ const BASE = {
   },
 };
 
-// Набор 2 — пока заглушка (как и в packs.js): переводим только названия тем.
-const PACK2 = {
-  en: { titles: ["Season", "Sport", "Movie", "Music", "Fruit", "Color", "Transport", "Day off", "Flowers", "Snack"],
-        self: "{title}: what would you choose? (placeholder)", guess: "{title}: what would {name} choose? (placeholder)",
-        number: ["How many minutes are you ready to wait for your partner if they're late? (placeholder)", "How many minutes is {name} ready to wait if you're late? (placeholder)"] },
-  tr: { titles: ["Mevsim", "Spor", "Film", "Müzik", "Meyve", "Renk", "Ulaşım", "Tatil günü", "Çiçekler", "Atıştırmalık"],
-        self: "{title}: ne seçersin? (taslak)", guess: "{title}: {name} ne seçer? (taslak)",
-        number: ["Partnerin geç kalırsa kaç dakika beklemeye hazırsın? (taslak)", "Geç kalırsan {name} kaç dakika beklemeye hazır? (taslak)"] },
-  ka: { titles: ["სეზონი", "სპორტი", "ფილმი", "მუსიკა", "ხილი", "ფერი", "ტრანსპორტი", "დასვენების დღე", "ყვავილები", "წასახემსებელი"],
-        self: "{title}: რას აირჩევ? (დროებითი)", guess: "{title}: რას აირჩევს {name}? (დროებითი)",
-        number: ["რამდენ წუთს დაელოდები პარტნიორს, თუ დააგვიანებს? (დროებითი)", "რამდენ წუთს დაგელოდება {name}, თუ დააგვიანებ? (დროებითი)"] },
-};
+import { PACK_TR, PACK_NUMBER } from "./i18n_packs.js";
 
 export const TEXTS = {
   ru: { partner: "партнёр" },
   en: { partner: "your partner", title: "Know Me", description: "10 “what would you choose” questions. First each of you answers about yourself, then guesses your partner's choice.",
-        packs: { base: "Base set", pack2: "Set 2" },
+        packs: { base: "Base set", pack2: "Lifestyle", pack3: "Just the two of us" },
         number: ["How many countries would you like to visit in your life?", "How many countries would {name} like to visit in their life?"] },
   tr: { partner: "partnerin", title: "Beni Tanı", description: "10 “hangisini seçersin” sorusu. Önce her biriniz kendinizle ilgili cevap verir, sonra partnerinizin seçimini tahmin eder.",
-        packs: { base: "Temel set", pack2: "Set 2" },
+        packs: { base: "Temel set", pack2: "Yaşam tarzı", pack3: "Biz ikimiz" },
         number: ["Hayatın boyunca kaç ülke gezmek istersin?", "{name} hayatı boyunca kaç ülke gezmek ister?"] },
   ka: { partner: "პარტნიორი", title: "გამიცანი", description: "10 კითხვა „რას აირჩევდი“. ჯერ თითოეული პასუხობს საკუთარ თავზე, შემდეგ კი გამოიცნობს პარტნიორის არჩევანს.",
-        packs: { base: "საბაზისო ნაკრები", pack2: "ნაკრები 2" },
+        packs: { base: "საბაზისო ნაკრები", pack2: "ცხოვრების სტილი", pack3: "ჩვენ ორნი" },
         number: ["რამდენი ქვეყნის მონახულება გინდა ცხოვრებაში?", "რამდენ ქვეყანას მოინახულებდა ცხოვრებაში {name}?"] },
 };
 
 // Перевод темы: { title, self, guess, options: { id: label } } или null.
 export function questionText(lang, packId, q, index) {
-  if (packId === "base") {
-    const row = BASE[lang] && BASE[lang][q.id];
-    return row ? { title: row[0], self: row[1], guess: row[2], options: row[3] } : null;
-  }
-  if (packId === "pack2" && PACK2[lang]) {
-    const p = PACK2[lang], title = p.titles[index];
-    if (!title) return null;
-    const options = Object.fromEntries(q.options.map((o, j) => [o.id, `${title} ${j + 1}`]));
-    return { title, self: p.self.replace("{title}", title), guess: p.guess.replace("{title}", title), options };
-  }
+  const table = packId === "base" ? BASE : PACK_TR[packId];
+  const row = table && table[lang] && table[lang][q.id];
+  if (row) return { title: row[0], self: row[1], guess: row[2], options: row[3] };
   return null;
 }
 
 export function numberText(lang, packId) {
-  if (packId === "pack2" && PACK2[lang]) return PACK2[lang].number;
   if (packId === "base" && TEXTS[lang] && TEXTS[lang].number) return TEXTS[lang].number;
+  if (PACK_NUMBER[packId] && PACK_NUMBER[packId][lang]) return PACK_NUMBER[packId][lang];
   return null;
 }

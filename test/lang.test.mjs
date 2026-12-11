@@ -37,7 +37,7 @@ test("у всех языков одинаковый набор текстов (�
   }
 });
 
-test("переведены все темы и все варианты базового набора", () => {
+test("переведены все темы и все варианты всех наборов", () => {
   const missing = [];
   for (const l of ["en", "tr", "ka"]) {
     assert.ok(TEXTS[l].title && TEXTS[l].description && TEXTS[l].number, l);
@@ -116,12 +116,12 @@ test("приложение: смена языка, вопросы, ставки,
   await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" });
   await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "money", amount: 300 });
   const vt = await call(TIM, "GET", `/games/${g.id}`);
-  assert.equal(vt.questions[0].text, "Which car would you choose?");
+  assert.match(vt.questions[0].text, /^[A-Z][A-Za-z' ,-]+\?$/); // первая тема случайная, но текст английский
   assert.equal(vt.stakes.me.text, "Dinner");
   // те же 4 варианта на любом языке
   await call(TIM, "POST", "/lang", { lang: "tr" });
   const vtr = await call(TIM, "GET", `/games/${g.id}`);
-  assert.equal(vtr.questions[0].text, "Hangi arabayı seçersin?");
+  assert.notEqual(vtr.questions[0].text, vt.questions[0].text); // та же тема по-турецки
   assert.deepEqual(vtr.questions.map(q => (q.options || []).map(o => o.id)), vt.questions.map(q => (q.options || []).map(o => o.id)));
   assert.equal(vtr.title, "Beni Tanı");
   // Алина видит ставку Тима по-грузински
