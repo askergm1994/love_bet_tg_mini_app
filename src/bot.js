@@ -13,6 +13,16 @@ export async function tgApi(env, method, body) {
   return r.json();
 }
 
+// Сообщение-приглашение для shareMessage в мини-приложении: текст + кнопка «Играть» со ссылкой.
+export function prepareInviteMessage(env, userId, link, lang) {
+  return tgApi(env, "savePreparedInlineMessage", {
+    user_id: userId, allow_user_chats: true, allow_group_chats: true,
+    result: { type: "article", id: `inv${Date.now()}`, title: t(lang, "share_title"),
+      input_message_content: { message_text: t(lang, "share_msg") },
+      reply_markup: { inline_keyboard: [[{ text: t(lang, "share_btn"), url: link }]] } },
+  });
+}
+
 // Кнопка, открывающая мини-приложение (сразу на нужной игре).
 function appKey(env, text, params = {}) {
   if (!env.APP_URL) return null;

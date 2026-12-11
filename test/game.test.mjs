@@ -45,11 +45,19 @@ async function answerAll(call, who, gameId, pick) {
   return call(who, "POST", `/games/${gameId}/finish-stage`);
 }
 
+// Создатель начинает игру: партия создаётся, первым шагом идёт отправка приглашения, потом — ставка.
+async function created(call, body) {
+  const g0 = await call(TIM, "POST", "/games", body);
+  if (g0.error) return g0;
+  assert.equal(g0.step, "send", "сначала — отправить приглашение");
+  return call(TIM, "POST", `/games/${g0.id}/invite-sent`);
+}
+
 // Пара: Тимур создал игру и поставил, Алина приняла и поставила. Возвращает id игры.
 async function startGame(call, { aliStake = { type: "dinner" } } = {}) {
   await call(TIM, "GET", "/me");
   assert.equal((await call(TIM, "POST", "/buy", { item: "game:know_me" })).item, "game:know_me");
-  const g = await call(TIM, "POST", "/games", { type: "know_me", pack: "base" });
+  const g = await created(call, { type: "know_me", pack: "base" });
   await call(TIM, "POST", `/games/${g.id}/stake`, { type: "money", amount: 300 });
   await call(ALINA, "GET", "/me", null, `inv_${g.invite.code}`);
   const acc = await call(ALINA, "POST", `/invite/${g.invite.code}/accept`);
@@ -78,7 +86,7 @@ test("приглашение: 10 ♥ списываются при принят�
   const { call } = setup();
   await call(TIM, "GET", "/me");
   await call(TIM, "POST", "/buy", { item: "game:know_me" });
-  const g = await call(TIM, "POST", "/games", { type: "know_me" });
+  const g = await created(call, { type: "know_me" });
   assert.match(g.invite.link, /^https:\/\/t\.me\/lovebet_bot\?startapp=inv_/);
   assert.equal((await call(TIM, "GET", "/me")).user.hearts, 30, "до принятия не списано");
   assert.equal((await call(TIM, "POST", `/invite/${g.invite.code}/accept`)).error, "own_invite");
@@ -101,7 +109,7 @@ test("приглашение сгорает через 48 часов и ниче
   const { env, call } = setup();
   await call(TIM, "GET", "/me");
   await call(TIM, "POST", "/buy", { item: "game:know_me" });
-  const g = await call(TIM, "POST", "/games", { type: "know_me" });
+  const g = await created(call, { type: "know_me" });
   env.DB.raw.prepare("UPDATE games SET expires_at = ? WHERE id = ?").run(Date.now() - 1, g.id);
   assert.equal((await call(ALINA, "POST", `/invite/${g.invite.code}/accept`)).error, "expired");
   assert.equal((await call(TIM, "GET", "/me")).user.hearts, 30);
@@ -120,11 +128,27 @@ test("приглашение сгорает через 48 часов и ниче
   assert.equal((await call(TIM, "GET", "/me")).user.hearts, 20);
 });
 
+test("партия начинается с отправки приглашения; неотправленная не дублируется", async () => {
+  const { call } = setup();
+  await call(TIM, "GET", "/me");
+  await call(TIM, "POST", "/buy", { item: "game:know_me" });
+  const g = await call(TIM, "POST", "/games", { type: "know_me" });
+  assert.equal(g.step, "send");
+  assert.equal((await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" })).error, "not_your_turn");
+  assert.equal((await call(TIM, "GET", "/me")).games[0].myTurn, true);
+  const again = await call(TIM, "POST", "/games", { type: "know_me" });
+  assert.equal(again.id, g.id, "пока приглашение не отправлено, «Играть» открывает ту же партию");
+  assert.equal((await call(ALINA, "POST", `/games/${g.id}/invite-sent`)).error, "forbidden");
+  const s = await call(TIM, "POST", `/games/${g.id}/invite-sent`);
+  assert.equal(s.step, "stake");
+  assert.notEqual((await call(TIM, "POST", "/games", { type: "know_me" })).id, g.id, "после отправки — новая партия");
+});
+
 test("если у пригласившего кончились сердечки, принять нельзя", async () => {
   const { env, call } = setup();
   await call(TIM, "GET", "/me");
   await call(TIM, "POST", "/buy", { item: "game:know_me" });
-  const g = await call(TIM, "POST", "/games", { type: "know_me" });
+  const g = await created(call, { type: "know_me" });
   env.DB.raw.prepare("UPDATE users SET hearts = 5 WHERE id = ?").run(TIM.id);
   assert.equal((await call(ALINA, "POST", `/invite/${g.invite.code}/accept`)).error, "inviter_no_hearts");
   assert.equal((await call(TIM, "GET", "/me")).user.hearts, 5);
@@ -134,7 +158,7 @@ test("ставки: одно нажатие, без подтверждения; 
   const { call } = setup();
   await call(TIM, "GET", "/me");
   await call(TIM, "POST", "/buy", { item: "game:know_me" });
-  const g = await call(TIM, "POST", "/games", { type: "know_me" });
+  const g = await created(call, { type: "know_me" });
   assert.equal(g.step, "stake", "создатель сразу выбирает ставку");
   assert.equal((await call(TIM, "POST", `/games/${g.id}/answer`, { q: 0, value: "x" })).error, "not_your_turn");
   assert.equal((await call(TIM, "POST", `/games/${g.id}/stake`, { type: "wish18" })).error, "need_age");
@@ -157,7 +181,7 @@ test("полная игра: создатель проходит обе част
   const { call } = setup();
   await call(TIM, "GET", "/me");
   await call(TIM, "POST", "/buy", { item: "game:know_me" });
-  const g = await call(TIM, "POST", "/games", { type: "know_me", pack: "base" });
+  const g = await created(call, { type: "know_me", pack: "base" });
   const id = g.id;
   await call(TIM, "POST", `/games/${id}/stake`, { type: "money", amount: 300 });
   // Тимур о себе: всегда «a», число 30 — партнёра ещё нет

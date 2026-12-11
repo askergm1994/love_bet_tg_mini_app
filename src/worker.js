@@ -5,7 +5,16 @@ import { HEARTS, HEART_PACKS, STAKES, moscowDay } from "./config.js";
 import { ensureUser, owned, dailyBonus, buy, catalog, setLang } from "./hearts.js";
 import { t, normLang, userLang, isLang } from "./i18n.js";
 import * as shell from "./shell.js";
-import { onUpdate, sendNotifications, createStarsInvoice, setup } from "./bot.js";
+import { onUpdate, sendNotifications, createStarsInvoice, setup, prepareInviteMessage } from "./bot.js";
+
+// Готовое сообщение-приглашение для окна Telegram «Поделиться» (shareMessage сообщает, отправлено ли оно).
+// Если бот не смог его подготовить, приложение откроет обычное окно отправки ссылки.
+async function prepareShare(env, db, user, gameId) {
+  const v = await shell.view(db, env, gameId, user.id, user.lang);
+  if (!v.invite) return { msgId: null };
+  const r = await prepareInviteMessage(env, user.id, v.invite.link, user.lang).catch(() => null);
+  return { msgId: r && r.ok ? r.result.id : null };
+}
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
@@ -76,6 +85,8 @@ async function api(req, env, ctx, url, state) {
     if (req.method === "POST") {
       switch (action) {
         case "renew": return send(await shell.renewInvite(db, env, user, id));
+        case "invite-sent": return send(await shell.inviteSent(db, env, user, id));
+        case "share-prepare": return json(await prepareShare(env, db, user, id));
         case "stake": return send(await shell.setStake(db, env, user, id, String(body.type || ""), body.amount));
         case "answer": return send(await shell.answer(db, env, user, id, body.q, body.value));
         case "finish-stage": return send(await shell.finishStage(db, env, user, id));

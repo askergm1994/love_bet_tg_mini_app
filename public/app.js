@@ -181,7 +181,7 @@ async function newGame(type) {
   await loadMe();
   const c = ME.catalog.find(x => x.id === type);
   // Новая партия регистрируется сразу и сразу открывается отправка приглашения в Telegram; играть можно не дожидаясь.
-  const create = async pack => { try { const g = await act("POST", "/games", { type, pack }); if (g.invite) openShare(g); gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); else home(); } };
+  const create = async pack => { try { const g = await act("POST", "/games", { type, pack }); AUTO_SHARE = true; gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); else home(); } };
   // один набор — сразу в игру, без лишнего экрана
   const ownedPacks = c.packs.filter(p => p.owned);
   if (ownedPacks.length === 1 && !newGame.choose) return create(ownedPacks[0].id);
@@ -226,7 +226,7 @@ async function gameScreen(id, preloaded) {
   catch (e) { $app.innerHTML = `${top("home")}<div class="card center">${esc(e.message)}</div>`; return bind(); }
   if (v.status === "finished") return finishedView(v);
   if (v.status === "cancelled") return deadView(v);
-  const screens = { stake: stakeView, self: playingView, guess: playingView, invite: invitedView, wait: waitView };
+  const screens = { send: sendView, stake: stakeView, self: playingView, guess: playingView, invite: invitedView, wait: waitView };
   (screens[v.step] || deadView)(v);
 }
 const poll = (v, ms = 4000) => { stopPoll(); pollTimer = setTimeout(async () => {
@@ -274,6 +274,43 @@ function progressCard(v) {
 }
 
 // Свою часть сделал, партнёр ещё не принял приглашение.
+// Первый шаг создателя: отправить приглашение. Партия считается начатой только после отправки.
+let AUTO_SHARE = false; // после «Играть» окно отправки открывается само
+function sendView(v) {
+  if (!v.invite) { // ссылка сгорела, не успев уйти — обновить
+    $app.innerHTML = `${top("home")}${shareCard(v)}`;
+    bind(); bindShare(v);
+    return;
+  }
+  $app.innerHTML = `${top("home")}<div class="card hero level"><div class="big">💌</div><h1>${t("send_title")}</h1>
+      <p>${t("send_text")}</p></div>
+    <button class="btn big" id="send">${t("share_again")}</button>
+    <button class="btn secondary" id="copy">${t("copy")}</button>`;
+  bind();
+  document.getElementById("send").onclick = () => sendInvite(v);
+  document.getElementById("copy").onclick = async () => {
+    try { await navigator.clipboard.writeText(v.invite.link); toast(t("copied")); markSent(v); } catch (e) { toast(t("copy_fail")); }
+  };
+  if (AUTO_SHARE) { AUTO_SHARE = false; sendInvite(v); }
+}
+// Окно Telegram «Поделиться» с готовым сообщением: оно сообщает, отправлено ли приглашение.
+// Старый Telegram или бот не подготовил сообщение — обычное окно отправки ссылки.
+async function sendInvite(v) {
+  haptic();
+  let msgId = null;
+  if (tg && tg.shareMessage && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0")) {
+    try { msgId = (await api("POST", `/games/${v.id}/share-prepare`)).msgId; } catch (e) {}
+  }
+  if (msgId) return tg.shareMessage(msgId, sent => sent ? markSent(v) : toast(t("not_sent")));
+  openShare(v);
+  markSent(v);
+}
+async function markSent(v) {
+  if (ROUTE !== `game:${v.id}`) return;
+  haptic("ok");
+  gameScreen(v.id, await act("POST", `/games/${v.id}/invite-sent`));
+}
+
 function invitedView(v) {
   $app.innerHTML = `${top("home")}<h1>${t("invite_title")}</h1>
     ${shareCard(v, t("invite_text_done"))}
