@@ -113,6 +113,8 @@ test("приложение: смена языка, вопросы, ставки,
   const n = sent.find(s => s.body.chat_id === TIM.id);
   assert.equal(n.body.text, "Alina accepted your invitation! As soon as they answer about themselves, you can start guessing 💘");
   assert.equal(n.body.reply_markup.inline_keyboard[0][0].text, "Open game");
+  await call(TIM, "POST", "/gender", { gender: "m" });
+  await call(ALINA, "POST", "/gender", { gender: "f" });
   await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" });
   await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "money", amount: 300 });
   const vt = await call(TIM, "GET", `/games/${g.id}`);

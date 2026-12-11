@@ -23,7 +23,7 @@ export const userLang = u => (u && isLang(u.lang) ? u.lang : normLang(u && u.tg_
 
 const S = {
   ru: {
-    share_title: "Приглашение в «Ставку на любовь»", share_msg: "Давай проверим, кто кого лучше знает? 💘 Я уже в игре «Ставка на любовь» — жми кнопку, ставим ставки и отвечаем!", share_btn: "💘 Играть", e_invite_first: "Сначала отправь приглашение партнёру.",
+    share_title: "Приглашение в «Ставку на любовь»", share_msg: "Давай проверим, кто кого лучше знает? 💘 Я уже в игре «Ставка на любовь» — жми кнопку, ставим ставки и отвечаем!", share_btn: "💘 Играть", e_invite_first: "Сначала отправь приглашение партнёру.", e_gender_first: "Сначала выбери: парень или девушка.", e_bad_gender: "Выбери: парень или девушка.",
     partner: "Партнёр", you: "ты",
     // бот
     choose_lang: "Выберите язык · Choose language · Dil seçin · აირჩიეთ ენა",
@@ -83,7 +83,7 @@ e_bad_stake: "Такой ставки нет.", e_bad_amount: "Выбери су
   },
 
   en: {
-    share_title: "Invitation to “Love Bet”", share_msg: "Let's see who knows whom better? 💘 I'm already in “Love Bet” — tap the button, place your bet and answer!", share_btn: "💘 Play", e_invite_first: "First send the invitation to your partner.",
+    share_title: "Invitation to “Love Bet”", share_msg: "Let's see who knows whom better? 💘 I'm already in “Love Bet” — tap the button, place your bet and answer!", share_btn: "💘 Play", e_invite_first: "First send the invitation to your partner.", e_gender_first: "First choose: guy or girl.", e_bad_gender: "Choose: guy or girl.",
     partner: "Partner", you: "you",
     choose_lang: "Выберите язык · Choose language · Dil seçin · აირჩიეთ ენა",
     welcome: "“Love Bet” is a game for two: whoever knows their partner better wins the bet 💘",
@@ -139,7 +139,7 @@ e_bad_stake: "No such bet.", e_bad_amount: "Choose an amount: {list} ₽.", e_ne
   },
 
   tr: {
-    share_title: "“Aşka Bahis” daveti", share_msg: "Bakalım kim kimi daha iyi tanıyor? 💘 “Aşka Bahis” oyunundayım — butona bas, bahsini koy ve cevapla!", share_btn: "💘 Oyna", e_invite_first: "Önce partnerine davet gönder.",
+    share_title: "“Aşka Bahis” daveti", share_msg: "Bakalım kim kimi daha iyi tanıyor? 💘 “Aşka Bahis” oyunundayım — butona bas, bahsini koy ve cevapla!", share_btn: "💘 Oyna", e_invite_first: "Önce partnerine davet gönder.", e_gender_first: "Önce seç: erkek mi, kadın mı.", e_bad_gender: "Seç: erkek ya da kadın.",
     partner: "Partner", you: "sen",
     choose_lang: "Выберите язык · Choose language · Dil seçin · აირჩიეთ ენა",
     welcome: "“Aşka Bahis” iki kişilik bir oyun: partnerini daha iyi tanıyan bahsi kazanır 💘",
@@ -195,7 +195,7 @@ e_bad_stake: "Böyle bir bahis yok.", e_bad_amount: "Bir miktar seç: {list} ₽
   },
 
   ka: {
-    share_title: "მოწვევა „ფსონი სიყვარულზე“-ში", share_msg: "ვნახოთ, ვინ ვის უკეთ იცნობს? 💘 მე უკვე „ფსონი სიყვარულზე“-ში ვარ — დააჭირე ღილაკს, დადე ფსონი და უპასუხე!", share_btn: "💘 თამაში", e_invite_first: "ჯერ პარტნიორს მოწვევა გაუგზავნე.",
+    share_title: "მოწვევა „ფსონი სიყვარულზე“-ში", share_msg: "ვნახოთ, ვინ ვის უკეთ იცნობს? 💘 მე უკვე „ფსონი სიყვარულზე“-ში ვარ — დააჭირე ღილაკს, დადე ფსონი და უპასუხე!", share_btn: "💘 თამაში", e_invite_first: "ჯერ პარტნიორს მოწვევა გაუგზავნე.", e_gender_first: "ჯერ აირჩიე: ბიჭი თუ გოგო.", e_bad_gender: "აირჩიე: ბიჭი ან გოგო.",
     partner: "პარტნიორი", you: "შენ",
     choose_lang: "Выберите язык · Choose language · Dil seçin · აირჩიეთ ენა",
     welcome: "„ფსონი სიყვარულზე“ — თამაში ორისთვის: ვინც პარტნიორს უკეთ იცნობს, ის იგებს ფსონს 💘",

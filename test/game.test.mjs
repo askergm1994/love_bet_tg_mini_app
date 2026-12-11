@@ -15,9 +15,18 @@ globalThis.fetch = async (url, init) => {
   return new Response(JSON.stringify({ ok: true, result: "https://t.me/$invoice" }));
 };
 
-function setup() {
+// Пол игроков по умолчанию (для мужских/женских вопросов): Тимур и Олег — m, Алина — f.
+// setup({ gender: false }) — без этого, чтобы проверить шаг выбора пола.
+const SEX = { 101: "m", 202: "f", 303: "m" };
+function setup({ gender = true } = {}) {
   const env = { DB: makeD1(), DEV_AUTH: "1", BOT_USERNAME: "lovebet_bot", APP_URL: "https://x.test/", BOT_TOKEN: "123:abc" };
+  const sexed = new Set();
   const call = async (who, method, path, body, start) => {
+    const r = await raw(who, method, path, body, start);
+    if (gender && !sexed.has(who.id) && SEX[who.id]) { sexed.add(who.id); await raw(who, "POST", "/gender", { gender: SEX[who.id] }); }
+    return r;
+  };
+  const raw = async (who, method, path, body, start) => {
     const headers = { "x-dev-user": `${who.id}:${encodeURIComponent(who.name)}`, "content-type": "application/json" };
     if (start) headers["x-dev-start"] = start;
     const waits = [];
@@ -343,10 +352,11 @@ test("в игре 4 варианта из пула, одинаковые для 
   await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: q0.options[2].id });
   assert.equal((await call(TIM, "GET", `/games/${id}`)).answers[0], q0.options[2].id);
   await answerAll(call, TIM, id, { choice: () => "a" });
+  const a1 = await call(ALINA, "GET", `/games/${id}`);
   await answerAll(call, ALINA, id, { choice: () => "b" });
   const g = await call(TIM, "GET", `/games/${id}`);
-  assert.deepEqual(g.questions.map(q => q.options), t1.questions.map(q => q.options)); // угадывающий видит те же варианты
-  assert.match(g.questions[0].text, /Алина\?$/); // вопрос про партнёра, с её именем
+  assert.deepEqual(g.questions.map(q => q.options), a1.questions.map(q => q.options)); // угадывающий видит те же варианты
+  assert.match(g.questions[0].text, /Алина/); // вопрос про партнёра, с её именем
 });
 
 test("Stars: /paysupport — возврат сразу, пока сердечки не потрачены; иначе заявка владельцу", async () => {
@@ -404,32 +414,85 @@ test("Stars: /paysupport — возврат сразу, пока сердечк�
   assert.deepEqual(led, [-700, -40]);
 });
 
-test("все 30 тем в одной викторине: в игре 10 случайных, первая не повторяется, пакеты не продаются", async () => {
-  const { PACKS } = await import("../src/games/know_me/packs.js");
-  const { TOPICS, planOptions } = await import("../src/games/know_me/index.js");
-  assert.equal(TOPICS.length, 30);
-  for (const id of ["base", "pack2", "pack3"]) {
-    assert.equal(PACKS[id].questions.length, 10);
-    for (const q of PACKS[id].questions) assert.equal(new Set(q.options.map(o => o.id)).size, 10, q.id);
-  }
-  // 30 игр подряд: первая тема ни разу не повторяется, в каждой игре 10 разных тем, встречаются темы всех наборов
-  const hist = [], firsts = new Set(), used = new Set();
-  for (let i = 0; i < 30; i++) {
-    const p = planOptions("base", `g${i}`, hist.slice(0, 30));
-    assert.equal(new Set(p.t).size, 10);
-    assert.ok(!firsts.has(p.t[0]), `первая тема ${p.t[0]} повторилась в игре ${i}`);
-    firsts.add(p.t[0]); p.t.forEach(k => used.add(k.split(":")[0]));
-    hist.unshift(p);
-  }
-  assert.deepEqual([...used].sort(), ["base", "pack2", "pack3"]);
-  // через API: в игре 10 вопросов + число, пакет купить нельзя
+test("60 тем: 20 общих, 20 мужских, 20 женских; пакеты отдельно не продаются", async () => {
+  const { TOPICS } = await import("../src/games/know_me/index.js");
+  const count = g => TOPICS.filter(t => t.group === g).length;
+  assert.deepEqual([count("c"), count("m"), count("f")], [20, 20, 20]);
+  for (const t of TOPICS) assert.equal(new Set(t.question.options.map(o => o.id)).size, 10, t.key);
   const { call } = setup();
   await call(TIM, "GET", "/me");
   await call(TIM, "POST", "/buy", { item: "game:know_me" });
   assert.notEqual((await call(TIM, "POST", "/buy", { item: "pack:know_me:pack3" })).ok, true);
   assert.equal((await call(TIM, "POST", "/games", { type: "know_me", pack: "pack3" })).error, "bad_pack");
-  const me = await call(TIM, "GET", "/me");
-  assert.deepEqual(me.catalog[0].packs.map(p => p.id), ["base"]);
+  assert.deepEqual((await call(TIM, "GET", "/me")).catalog[0].packs.map(p => p.id), ["base"]);
+});
+
+test("план: первые 5 — под пол, последние 5 — общие; сначала невиданные темы, потом по кругу", async () => {
+  const { TOPICS, planGame } = await import("../src/games/know_me/index.js");
+  const group = new Map(TOPICS.map(t => [t.key, t.group]));
+  const hist = [];
+  const seenM = new Set(), seenC = new Set();
+  for (let i = 0; i < 8; i++) {
+    const p = planGame(`g${i}`, "m", hist.slice(0, 30));
+    assert.ok(p.p.a.t.every(k => group.get(k) === "m"), "мужчине — мужские");
+    assert.ok(p.p.b.t.every(k => group.get(k) === "f"), "партнёрше заранее — женские");
+    assert.ok(p.c.every(k => group.get(k) === "c"));
+    assert.equal(new Set([...p.p.a.t, ...p.c]).size, 10);
+    // 20 мужских по 5 — первые 4 игры без повторов; 20 общих по 5 — тоже
+    if (i < 4) {
+      p.p.a.t.forEach(k => { assert.ok(!seenM.has(k), `мужская тема ${k} повторилась в игре ${i}`); seenM.add(k); });
+      p.c.forEach(k => { assert.ok(!seenC.has(k), `общая тема ${k} повторилась в игре ${i}`); seenC.add(k); });
+    }
+    hist.unshift(p);
+  }
+  assert.equal(seenM.size, 20);
+  assert.equal(seenC.size, 20);
+});
+
+test("пол: спрашивается один раз; свои 5 вопросов под пол, партнёр угадывает их же; пол партнёра уточняет его вопросы", async () => {
+  const { TOPICS } = await import("../src/games/know_me/index.js");
+  const { call } = setup({ gender: false });
+  await call(TIM, "GET", "/me");
+  await call(TIM, "POST", "/buy", { item: "game:know_me" });
+  const g = await created(call, { type: "know_me", pack: "base" });
+  assert.equal(g.step, "gender", "после отправки приглашения — выбор пола");
+  assert.equal((await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" })).error, "not_your_turn");
+  assert.equal((await call(TIM, "POST", "/gender", { gender: "x" })).error, "bad_gender");
+  await call(TIM, "POST", "/gender", { gender: "m" });
+  assert.equal((await call(TIM, "GET", "/me")).user.gender, "m");
+  await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" });
+  const groupOf = q => (TOPICS.some(t => t.question.self === q.text && t.group === "m") ? "m" : "other");
+  const tSelf = await call(TIM, "GET", `/games/${g.id}`);
+  assert.equal(tSelf.step, "self");
+  assert.ok(tSelf.questions.slice(0, 5).every(q => ["m"].includes(groupOf(q))), "первые 5 — мужские");
+  await answerAll(call, TIM, g.id, { choice: () => "a" });
+  // создатель угадывает до входа партнёра: первые 5 — женские (партнёрша по умолчанию — противоположного пола)
+  const tGuess = await call(TIM, "GET", `/games/${g.id}`);
+  assert.equal(tGuess.step, "guess");
+  const guessTitles = tGuess.questions.map(q => q.title);
+  await call(TIM, "POST", `/games/${g.id}/answer`, { q: 0, value: tGuess.questions[0].options[0].id });
+  // партнёр — мужчина: его вопросы меняются на мужские, догадку создателя по первым 5 сбрасываем
+  await call(OLEG, "GET", "/me", null, `inv_${g.invite.code}`);
+  await call(OLEG, "POST", `/invite/${g.invite.code}/accept`);
+  assert.equal((await call(OLEG, "GET", `/games/${g.id}`)).step, "gender");
+  await call(OLEG, "POST", "/gender", { gender: "m" });
+  await call(OLEG, "POST", `/games/${g.id}/stake`, { type: "dinner" });
+  const o = await call(OLEG, "GET", `/games/${g.id}`);
+  assert.ok(o.questions.slice(0, 5).every(q => groupOf(q) === "m"), "у Олега тоже мужские");
+  const t2 = await call(TIM, "GET", `/games/${g.id}`);
+  assert.equal(t2.answers[0], undefined, "догадка по старому вопросу сброшена");
+  assert.deepEqual(t2.questions.map(q => q.title), o.questions.map(q => q.title), "Тимур угадывает вопросы Олега");
+  assert.deepEqual(t2.questions.slice(5).map(q => q.title), guessTitles.slice(5), "общие остались");
+  // игра доходит до итога; в разборе у каждого свои вопросы
+  await answerAll(call, OLEG, g.id, { choice: () => "a" });
+  await answerAll(call, TIM, g.id, { choice: () => "a" });
+  await answerAll(call, OLEG, g.id, { choice: () => "a" });
+  const fin = await call(TIM, "GET", `/games/${g.id}`);
+  assert.equal(fin.status, "finished");
+  assert.equal(fin.result.score.me, 10);
+  assert.equal(fin.result.details[0].text, o.questions[0].title);
+  assert.equal(fin.result.details[0].textMine, tSelf.questions[0].title);
+  assert.equal(fin.result.optionsMine[0].length, 4);
 });
 
 test("если фото есть хотя бы у 4 вариантов, в игре показываются только варианты с фото", async () => {
@@ -441,28 +504,32 @@ test("если фото есть хотя бы у 4 вариантов, в иг�
   }
 });
 
-test("новая игра той же пары: другие варианты ответов, у обоих партнёров одинаковые", async () => {
-  const { planOptions } = await import("../src/games/know_me/index.js");
-  // две игры подряд по плану: во втором плане в каждом вопросе только новые варианты (в пуле 10, показываем 4)
-  const p1 = planOptions("base", "g1", []);
-  const p2 = planOptions("base", "g2", [p1]);
+test("новая игра: другие варианты ответов; что я отвечаю о себе, то партнёр и угадывает", async () => {
+  const { planGame } = await import("../src/games/know_me/index.js");
   const { TOPICS } = await import("../src/games/know_me/index.js");
-  let common = 0;
-  p2.t.forEach((key, i) => {
-    const j = p1.t.indexOf(key);
-    if (j < 0) return;
-    common++;
-    const q = TOPICS.find(t => t.key === key).question;
-    const pool = q.options.filter(o => o.img).length >= 4 ? q.options.filter(o => o.img).length : q.options.length;
-    const overlap = p2.o[i].filter(id => p1.o[j].includes(id)).length;
-    assert.equal(overlap, Math.max(0, 8 - pool), key);
-  });
-  assert.ok(common > 0);
-  // через API: план сохраняется при принятии приглашения, партнёры видят одно и то же
+  // две игры подряд: в темах, что повторились, только новые варианты (в пуле 10, показываем 4)
+  const all = p => [...p.p.a.t, ...p.c].map((k, i) => [k, [...p.p.a.o, ...p.co][i]]);
+  let p1 = planGame("g1", "m", []), common = 0;
+  for (let i = 2; i < 8 && !common; i++) {
+    const p2 = planGame(`g${i}`, "m", [p1]);
+    for (const [k, o2] of all(p2)) {
+      const prev = all(p1).find(x => x[0] === k);
+      if (!prev) continue;
+      common++;
+      const q = TOPICS.find(t => t.key === k).question;
+      const pool = q.options.filter(o => o.img).length >= 4 ? q.options.filter(o => o.img).length : q.options.length;
+      assert.equal(o2.filter(id => prev[1].includes(id)).length, Math.max(0, 8 - pool), k);
+    }
+    p1 = { ...p2 };
+  }
+  // через API: вопросы Тимура о себе = вопросы, которые угадывает Алина (те же варианты)
   const { call } = setup();
   const id = await startGame(call);
-  const t = await call(TIM, "GET", `/games/${id}`), a = await call(ALINA, "GET", `/games/${id}`);
-  const ids = v => (v.questions || []).filter(q => q.options).map(q => q.options.map(o => o.id));
-  assert.equal(ids(t).length, 10, JSON.stringify(Object.keys(t)));
-  assert.deepEqual(ids(t), ids(a));
+  const t = await call(TIM, "GET", `/games/${id}`);
+  await answerAll(call, ALINA, id, { choice: () => "a" });
+  const a = await call(ALINA, "GET", `/games/${id}`);
+  assert.equal(a.step, "guess");
+  const ids = v => v.questions.map(q => q.options.map(o => o.id));
+  assert.equal(ids(t).length, 10);
+  assert.deepEqual(ids(a), ids(t));
 });

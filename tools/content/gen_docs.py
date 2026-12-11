@@ -22,7 +22,7 @@ for tid, title, s, g, opts in TOPICS:
             missing.append((tid, title, oid, label)); c.append(f"- `{tid}/{oid}` — {label}: картинки пока нет (показывается эмодзи {emoji})")
     c.append("")
 # Темы бывших пакетов 2 и 3 (теперь в общей викторине): картинки в public/img/know_me/<набор>/<тема>/<вариант>.webp
-for pid, ptitle, price, num, topics in PACKS_EXTRA:
+for pid, ptitle, price, topics in PACKS_EXTRA:
     for tid, title, s, g, opts in topics:
         c.append(f"## {title} ({pid})")
         for oid, label, emoji in opts:
