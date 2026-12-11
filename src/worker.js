@@ -49,7 +49,7 @@ async function api(req, env, ctx, url, state) {
   if (path === "/me" && req.method === "GET") {
     const me = await one(db, "SELECT * FROM users WHERE id = ?", user.id);
     return json({
-      user: { id: me.id, name: me.first_name, hearts: me.hearts, ageConfirmed: !!me.age_confirmed, lang: user.lang, langChosen },
+      user: { id: me.id, name: me.first_name, hearts: me.hearts, ageConfirmed: !!me.age_confirmed, gender: me.gender || null, lang: user.lang, langChosen },
       bonusAvailable: me.last_bonus_day !== moscowDay(), bonus: HEARTS.daily, invitePrice: HEARTS.invite,
       catalog: catalog(await owned(db, user.id), user.lang), heartPacks: HEART_PACKS,
       stakes: Object.fromEntries(Object.entries(STAKES).map(([k, s]) => [k, { ...s, title: t(user.lang, `stake_${k}`), sub: t(user.lang, `stake_${k}_sub`) }])),
@@ -70,6 +70,7 @@ async function api(req, env, ctx, url, state) {
     return r.error ? json({ error: r.error, message: t(user.lang, "e_invoice") }, 502) : json(r);
   }
   if (path === "/age-confirm" && req.method === "POST") { await shell.ageConfirm(db, user); return json({ ok: true }); }
+  if (path === "/gender" && req.method === "POST") { await shell.setGender(db, user, body.gender); return json({ ok: true }); }
 
   // Приглашения
   if (parts[0] === "invite" && parts[1]) {

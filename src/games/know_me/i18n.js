@@ -113,20 +113,21 @@ const BASE = {
 };
 
 import { PACK_TR } from "./i18n_packs.js";
+import { GENDER_TR } from "./i18n_gender.js";
 
 export const TEXTS = {
   ru: { partner: "партнёр" },
   en: { partner: "your partner", title: "Know Me", description: "10 “what would you choose” questions. First each of you answers about yourself, then guesses your partner's choice.",
-        packs: { base: "Base set", pack2: "Lifestyle", pack3: "Just the two of us" } },
+        packs: { base: "Base set", pack2: "Lifestyle", pack3: "Just the two of us", male: "Questions for him", female: "Questions for her" } },
   tr: { partner: "partnerin", title: "Beni Tanı", description: "10 “hangisini seçersin” sorusu. Önce her biriniz kendinizle ilgili cevap verir, sonra partnerinizin seçimini tahmin eder.",
-        packs: { base: "Temel set", pack2: "Yaşam tarzı", pack3: "Biz ikimiz" } },
+        packs: { base: "Temel set", pack2: "Yaşam tarzı", pack3: "Biz ikimiz", male: "Erkek soruları", female: "Kadın soruları" } },
   ka: { partner: "პარტნიორი", title: "გამიცანი", description: "10 კითხვა „რას აირჩევდი“. ჯერ თითოეული პასუხობს საკუთარ თავზე, შემდეგ კი გამოიცნობს პარტნიორის არჩევანს.",
-        packs: { base: "საბაზისო ნაკრები", pack2: "ცხოვრების სტილი", pack3: "ჩვენ ორნი" } },
+        packs: { base: "საბაზისო ნაკრები", pack2: "ცხოვრების სტილი", pack3: "ჩვენ ორნი", male: "კითხვები კაცებისთვის", female: "კითხვები ქალებისთვის" } },
 };
 
 // Перевод темы: { title, self, guess, options: { id: label } } или null.
 export function questionText(lang, packId, q, index) {
-  const table = packId === "base" ? BASE : PACK_TR[packId];
+  const table = packId === "base" ? BASE : PACK_TR[packId] || GENDER_TR[packId];
   const row = table && table[lang] && table[lang][q.id];
   if (row) return { title: row[0], self: row[1], guess: row[2], options: row[3] };
   return null;

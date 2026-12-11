@@ -133,13 +133,31 @@ async function home() {
     ${ME.bonusAvailable ? `<button class="btn secondary" id="bonus">${t("bonus_btn", { n: ME.bonus })}</button>` : ""}
     ${games ? `<h2>${t("my_games")}</h2>${games}` : ""}
     <h2>${t("what_play")}</h2>${cat}
-    <button class="btn ghost" data-go="shop">${t("topup")}</button>`;
+    <button class="btn ghost" data-go="shop">${t("topup")}</button>
+    ${ME.user.gender ? `<button class="btn ghost" id="gender">${t("gender_btn", { g: t(`gender_${ME.user.gender}`) })}</button>` : ""}`;
   bind();
+  const gb = document.getElementById("gender");
+  if (gb) gb.onclick = () => genderView(home);
   const b = document.getElementById("bonus");
   if (b) b.onclick = async () => { const r = await act("POST", "/bonus"); haptic("ok"); toast(`+${r.added} ♥`); home(); };
   $app.querySelectorAll("[data-buy]").forEach(btn => btn.onclick = async () => {
     try { btn.disabled = true; await spend(btn, { item: btn.dataset.buy }); haptic("ok"); toast(t("bought")); home(); }
     catch (e) { btn.disabled = false; if (e.code === "no_hearts") shop(); }
+  });
+}
+
+// Пол — для мужских и женских вопросов: две большие кнопки, одно нажатие.
+function genderView(next) {
+  $app.innerHTML = `${top("home")}<h1 class="center">${t("gender_title")}</h1>
+    <p class="muted center">${t("gender_hint")}</p>
+    <div class="stakes"><button class="stake" data-gender="m"><span class="icon">👨</span><b>${t("gender_m")}</b></button>
+      <button class="stake" data-gender="f"><span class="icon">👩</span><b>${t("gender_f")}</b></button></div>`;
+  bind();
+  $app.querySelectorAll("[data-gender]").forEach(b => b.onclick = async () => {
+    b.disabled = true; haptic("ok");
+    await act("POST", "/gender", { gender: b.dataset.gender });
+    if (ME) ME.user.gender = b.dataset.gender;
+    next();
   });
 }
 
@@ -226,7 +244,7 @@ async function gameScreen(id, preloaded) {
   catch (e) { $app.innerHTML = `${top("home")}<div class="card center">${esc(e.message)}</div>`; return bind(); }
   if (v.status === "finished") return finishedView(v);
   if (v.status === "cancelled") return deadView(v);
-  const screens = { send: sendView, stake: stakeView, self: playingView, guess: playingView, invite: invitedView, wait: waitView };
+  const screens = { send: sendView, gender: v => genderView(() => gameScreen(v.id)), stake: stakeView, self: playingView, guess: playingView, invite: invitedView, wait: waitView };
   (screens[v.step] || deadView)(v);
 }
 const poll = (v, ms = 4000) => { stopPoll(); pollTimer = setTimeout(async () => {
@@ -448,7 +466,10 @@ finishedView.revealed = {};
 
 // Листать вопросы после игры: что я угадал(а) про партнёра и что партнёр угадал(а) про меня.
 function reviewView(v, i, side) {
-  const r = v.result, d = r.details[i], opts = r.options[i] || [], pn = esc(v.partner.name);
+  // «мои догадки» — вопросы партнёра, «догадки партнёра» — мои вопросы (у каждого свои 5 под пол)
+  const r = v.result, d = r.details[i], pn = esc(v.partner.name);
+  const opts = (side === "partner" && r.optionsMine ? r.optionsMine[i] : r.options[i]) || [];
+  const qtext = side === "partner" && d.textMine ? d.textMine : d.text;
   const guessId = side === "me" ? d.myGuess : d.partnerGuess, rightId = side === "me" ? d.partnerSelf : d.mySelf;
   const hit = side === "me" ? d.myHit : d.partnerHit;
   const label = id => { const o = opts.find(x => x.id === id); return o ? `${o.emoji || ""} ${esc(o.label)}` : "—"; };
@@ -465,7 +486,7 @@ function reviewView(v, i, side) {
       <button class="chip ${side === "partner" ? "on" : ""}" data-side="partner">${t("tab_theirs", { name: pn })}</button></div>
     <div class="qhead"><span class="counter">${t("q_of", { i: i + 1, n: r.details.length })}</span><span class="${hit ? "hit" : "miss"}">${hit ? "✓" : "✗"}</span></div>
     <div class="progress"><i style="width:${Math.round(((i + 1) / r.details.length) * 100)}%"></i></div>
-    <div class="qtext">${esc(d.text)}</div>
+    <div class="qtext">${esc(qtext)}</div>
     <p class="${hit ? "hit" : "miss"}">${verdict}</p>
     <div class="options">${tiles}</div>
     <div class="nav" style="margin-top:16px"><button class="btn secondary" id="rprev" ${i === 0 ? "disabled" : ""}>${t("back")}</button>

@@ -60,59 +60,114 @@ export function pickOptions(question, sel, q) {
   return shuffle(poolOf(question), rng(hash(`${seed}:${q}:${question.id}`))).slice(0, OPTIONS_PER_QUESTION);
 }
 
-// Все темы викторины одним списком: базовые + бывшие пакеты 2 и 3 (Гасан, 2026-12-11: все 30 вопросов —
-// в одной викторине, в игре случайные 10). Ключ темы — «набор:id», по нему темы хранятся в плане игры.
-export const SOURCES = ["base", "pack2", "pack3"].filter(id => PACKS[id]);
-export const TOPICS = SOURCES.flatMap(packId => PACKS[packId].questions.map((question, i) => ({ key: `${packId}:${question.id}`, packId, i, question })));
+// Все темы викторины одним списком: базовые + бывшие пакеты 2 и 3 + мужские и женские (когда появятся).
+// Ключ темы — «набор:id», по нему темы хранятся в плане игры.
+export const SOURCES = ["base", "pack2", "pack3", "male", "female"].filter(id => PACKS[id]);
+// Группа темы (Гасан, 2026-12-12): m — мужские (отвечает мужчина о себе), f — женские, c — общие,
+// off — больше не выдаются (остаются для разбора старых игр).
+const GROUP_OF_PACK = { male: "m", female: "f" };
+// Общих оставлено 20 из 30 (Гасан, 2026-12-12: всего 60 вопросов — 20 общих, 20 мужских, 20 женских).
+const GROUP_OF_TOPIC = {
+  "base:car": "m", "pack3:outfit": "f",
+  "base:gift": "off", "base:kitchen": "off", "pack2:transport": "off", "pack2:fruit": "off",
+  "pack2:job": "off", "pack2:weekend": "off", "pack3:honeymoon": "off", "pack2:power": "off",
+};
+export const TOPICS = SOURCES.flatMap(packId => PACKS[packId].questions.map((question, i) => {
+  const key = `${packId}:${question.id}`;
+  return { key, packId, i, question, group: GROUP_OF_TOPIC[key] || GROUP_OF_PACK[packId] || "c" };
+}));
 const BY_KEY = new Map(TOPICS.map(t => [t.key, t]));
 export const QUESTIONS_PER_GAME = 10;
+export const GENDER_QUESTIONS = 5; // первые 5 — по полу отвечающего, последние 5 — общие
+export const SEXES = ["m", "f"];
+export const otherSex = sex => (sex === "f" ? "m" : "f");
 
-// Старые планы (массив вариантов по базовым темам) и игры без плана — базовые 10 тем по порядку.
-function readPlan(sel) {
-  const plan = sel && typeof sel === "object" ? sel.plan : null;
-  if (plan && !Array.isArray(plan) && plan.t) return plan;
-  return { t: PACKS.base.questions.map(q => `base:${q.id}`), o: Array.isArray(plan) ? plan : null, n: "base" };
+// План игры. Новые игры (v: 3): у каждого игрока свой список из 10 тем —
+//   первые 5 под его пол (p.a — создатель, p.b — партнёр), последние 5 общие для обоих (c).
+// Свои вопросы игрок отвечает о себе, а партнёр угадывает их же. Старые планы: { t, o } (одна общая десятка)
+// и массив вариантов по базовым темам; игры без плана — базовые 10 тем по порядку.
+function readList(plan, role) {
+  if (plan && plan.v === 3) {
+    const part = plan.p[role] || plan.p.a;
+    return { t: [...part.t, ...plan.c], o: [...part.o, ...plan.co] };
+  }
+  if (plan && !Array.isArray(plan) && plan.t) return { t: plan.t, o: plan.o };
+  return { t: PACKS.base.questions.map(q => `base:${q.id}`), o: Array.isArray(plan) ? plan : null };
+}
+// Все пары «тема → показанные варианты» из прошлого плана (что игрок видел: свои, партнёра и общие).
+function seenPairs(plan) {
+  if (plan && plan.v === 3) {
+    return [...Object.values(plan.p), { t: plan.c, o: plan.co }].flatMap(x => x.t.map((k, i) => [k, x.o[i]]));
+  }
+  const l = readList(plan, "a");
+  return l.t.map((k, i) => [k, l.o && l.o[i]]);
 }
 
-// Ранжирование вариантов одной темы: сначала те, что создатель ещё не видел или видел реже и давнее всего.
+// Ранжирование вариантов одной темы: сначала те, что игрок ещё не видел или видел реже и давнее всего.
 function rankOptions(question, rnd, seen) {
   const ranked = shuffle(poolOf(question), rnd).map((o, k) => ({ o, k, s: seen.get(o.id) || { n: 0, last: Infinity } }))
     .sort((a, b) => a.s.n - b.s.n || b.s.last - a.s.last || a.k - b.k);
   return shuffle(ranked.slice(0, OPTIONS_PER_QUESTION).map(x => x.o.id), rnd);
 }
 
-// План новой игры: 10 случайных тем из всех 30, первая — та, что дольше всех (или ни разу) не была первой;
-// варианты в каждой теме — по возможности новые. Числовой вопрос для ничьей пока всегда базовый (n),
-// числовые вопросы пакетов лежат в packs.js про запас.
-// history — планы прошлых игр создателя, от новых к старым.
-export function planOptions(packId, seed, history = []) {
-  const rnd = rng(hash(`${seed}:plan`));
-  const past = history.map(h => readPlan({ plan: h }));
-  const firstAge = new Map(); // ключ темы → сколько игр назад она была первой
-  past.forEach((p, age) => { if (p.t[0] && !firstAge.has(p.t[0])) firstAge.set(p.t[0], age); });
-  const all = shuffle(TOPICS.map(t => t.key), rnd);
-  const age = k => (firstAge.has(k) ? firstAge.get(k) : Infinity);
-  const first = all.reduce((best, k) => (age(k) > age(best) ? k : best), all[0]);
-  const t = [first, ...all.filter(k => k !== first).slice(0, QUESTIONS_PER_GAME - 1)];
-  const o = t.map(key => {
-    const seen = new Map(); // id варианта → { n, last }
-    past.forEach((p, age) => p.t.forEach((k, q) => {
-      if (k !== key || !p.o || !p.o[q]) return;
-      p.o[q].forEach(id => { const x = seen.get(id) || { n: 0, last: age }; x.n++; x.last = Math.min(x.last, age); seen.set(id, x); });
-    }));
-    return rankOptions(BY_KEY.get(key).question, rnd, seen);
-  });
-  return { t, o, n: "base" };
+// Выбор n тем из пула: сначала те, что игрок видел меньше всего раз (невиданные — первыми),
+// при равенстве — случайно. Когда все темы уже были, они так и перемешиваются по кругу.
+function pickTopics(pool, n, rnd, counts) {
+  return shuffle(pool.slice(), rnd).map((k, i) => ({ k, i, n: counts.get(k) || 0 }))
+    .sort((a, b) => a.n - b.n || a.i - b.i).slice(0, n).map(x => x.k);
+}
+function historyStats(history) {
+  const counts = new Map(), opts = new Map(); // тема → сколько раз; тема → (вариант → { n, last })
+  history.forEach((plan, age) => seenPairs(plan).forEach(([k, ids]) => {
+    counts.set(k, (counts.get(k) || 0) + 1);
+    if (!ids) return;
+    const m = opts.get(k) || new Map(); opts.set(k, m);
+    ids.forEach(id => { const x = m.get(id) || { n: 0, last: age }; x.n++; x.last = Math.min(x.last, age); m.set(id, x); });
+  }));
+  return { counts, opts };
+}
+const optionsFor = (keys, rnd, stats) => keys.map(k => rankOptions(BY_KEY.get(k).question, rnd, stats.opts.get(k) || new Map()));
+
+// 5 тем под пол игрока. Если тем этого пола меньше 5, добираем общими (кроме exclude — общих тем этой игры).
+// history — планы прошлых игр этого игрока, от новых к старым.
+export function planPart(seed, sex, history = [], exclude = []) {
+  const rnd = rng(hash(`${seed}:part:${sex}`));
+  const stats = historyStats(history);
+  const own = TOPICS.filter(t => t.group === sex).map(t => t.key);
+  let t = pickTopics(own, GENDER_QUESTIONS, rnd, stats.counts);
+  if (t.length < GENDER_QUESTIONS) {
+    const common = TOPICS.filter(x => x.group === "c" && !exclude.includes(x.key)).map(x => x.key);
+    t = [...t, ...pickTopics(common, GENDER_QUESTIONS - t.length, rnd, stats.counts)];
+  }
+  return { sex, t, o: optionsFor(t, rnd, stats) };
 }
 
-// Вопросы конкретной игры на нужном языке: [{ question, opts }].
+// План новой игры. sex — пол создателя (если ещё не выбран — null: его часть перепланируется, когда выберет).
+// Часть партнёра заранее планируется под противоположный пол; когда партнёр войдёт, оболочка уточнит её
+// под его пол и его историю (ensureParts в shell.js).
+export function planGame(seed, sex, history = []) {
+  const rnd = rng(hash(`${seed}:plan`));
+  const stats = historyStats(history);
+  const common = TOPICS.filter(t => t.group === "c").map(t => t.key);
+  const c = pickTopics(common, QUESTIONS_PER_GAME - GENDER_QUESTIONS, rnd, stats.counts);
+  const aSex = sex || "m";
+  return {
+    v: 3, c, co: optionsFor(c, rnd, stats),
+    p: { a: { ...planPart(`${seed}:a`, aSex, history, c), mine: !!sex }, b: { ...planPart(`${seed}:b`, otherSex(aSex), [], c), mine: false } },
+  };
+}
+
+// Вопросы конкретного списка на нужном языке. sel = { seed, plan, role }: role — чей это список
+// ('a' — создателя, 'b' — партнёра). Свои вопросы игрок отвечает о себе, партнёр угадывает их же.
 function gameSet(sel, lang = "ru") {
-  const plan = readPlan(sel);
+  const plan = sel && typeof sel === "object" ? sel.plan : null;
+  const role = (sel && typeof sel === "object" && sel.role) || "a";
   const seed = sel && typeof sel === "object" ? sel.seed : sel;
-  const list = plan.t.map((key, q) => {
+  const l = readList(plan, role);
+  const list = l.t.map((key, q) => {
     const tp = BY_KEY.get(key) || TOPICS[q];
     const question = pack(tp.packId, lang).questions[tp.i];
-    return { question, options: pickOptions(question, { seed, plan: plan.o }, q) };
+    return { question, options: pickOptions(question, { seed, plan: l.o }, q) };
   });
   return { list };
 }
@@ -149,8 +204,8 @@ export default {
     return list;
   },
 
-  // Варианты, показанные в этой игре, по номерам вопросов — для разбора результата.
-  planOptions,
+  // Планирование вопросов и вариантов новой игры (см. выше).
+  planGame, planPart, gendered: true,
 
   options(packId, seed, lang = "ru") { return gameSet(seed, lang).list.map(x => x.options); },
 
@@ -172,12 +227,15 @@ export default {
   },
 
   // a и b — { self: {q: value}, guess: {q: value} }. Счёт = сколько догадок совпало с ответом партнёра.
+  // У каждого свой список: a угадывает список b (ответы b о себе), b — список a.
   score(packId, a, b, sel) {
     let scoreA = 0, scoreB = 0;
-    const details = gameSet(sel).list.map(({ question: q }, i) => {
+    const listA = gameSet({ ...sel, role: "a" }).list, listB = gameSet({ ...sel, role: "b" }).list;
+    const details = listA.map((x, i) => {
       const aHit = a.guess[i] === b.self[i], bHit = b.guess[i] === a.self[i];
       if (aHit) scoreA++; if (bHit) scoreB++;
-      return { q: i, text: q.title, aSelf: a.self[i], bSelf: b.self[i], aGuess: a.guess[i], bGuess: b.guess[i], aHit, bHit };
+      return { q: i, textA: x.question.title, textB: listB[i].question.title,
+               aSelf: a.self[i], bSelf: b.self[i], aGuess: a.guess[i], bGuess: b.guess[i], aHit, bHit };
     });
     return { scoreA, scoreB, details };
   },
