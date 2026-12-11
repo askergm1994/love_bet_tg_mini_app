@@ -1,5 +1,5 @@
 // Сердечки: баланс, бонусы, покупки. Сердечки нельзя выиграть, поставить или вывести.
-import { HEARTS, HEART_PACKS, moscowDay } from "./config.js";
+import { HEARTS, HEART_PACKS, REFUND_DAYS, moscowDay } from "./config.js";
 import { GAMES, gameItem, packItem } from "./games/index.js";
 import { one, all, stmt, fail } from "./db.js";
 
@@ -88,18 +88,54 @@ export async function buy(db, uid, item) {
 
 export const heartPack = id => HEART_PACKS.find(p => p.id === id) || null;
 
-// Оплата Stars прошла: начисляем сердечки один раз на платёж.
-export async function creditStars(db, uid, chargeId, payload, stars) {
-  const [, packId] = String(payload).split(":");
-  const pack = heartPack(packId);
-  if (!pack) return 0;
+// Разбор payload счёта: hearts:<набор>:<id игрока>.
+export function parsePayload(payload) {
+  const [kind, packId, uid] = String(payload || "").split(":");
+  const pack = kind === "hearts" ? heartPack(packId) : null;
+  return pack ? { pack, uid: Number(uid) } : null;
+}
+
+// Оплата Stars прошла: начисляем сердечки ровно один раз на платёж (charge_id — ключ).
+// Если payload или сумма не сходятся (не должно случаться: Telegram их уже проверил в pre_checkout),
+// платёж всё равно записываем с 0 ♥, чтобы его можно было вернуть через /paysupport.
+// Возвращает { hearts, dup, bad }.
+export async function creditStars(db, uid, chargeId, payload, stars, currency = "XTR") {
+  const p = parsePayload(payload);
+  const good = p && currency === "XTR" && stars === p.pack.stars && p.uid === uid;
+  const hearts = good ? p.pack.hearts : 0;
+  const t = now();
   const r = await db.batch([
     stmt(db, "INSERT OR IGNORE INTO payments (charge_id, user_id, stars, hearts, payload, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-      chargeId, uid, stars, pack.hearts, payload, now()),
-    stmt(db, "UPDATE users SET hearts = hearts + ? WHERE id = ? AND changes() = 1", pack.hearts, uid),
-    stmt(db, "INSERT INTO ledger (user_id, delta, reason, ref, created_at) SELECT ?, ?, 'stars', ?, ? WHERE changes() = 1", uid, pack.hearts, chargeId, now()),
+      chargeId, uid, stars, hearts, String(payload || ""), t),
+    stmt(db, "UPDATE users SET hearts = hearts + ? WHERE id = ? AND changes() = 1", hearts, uid),
+    stmt(db, "INSERT INTO ledger (user_id, delta, reason, ref, created_at) SELECT ?, ?, 'stars', ?, ? WHERE changes() = 1", uid, hearts, chargeId, t),
   ]);
-  return r[0].meta.changes ? pack.hearts : 0;
+  if (!r[0].meta.changes) return { hearts: 0, dup: true };
+  return { hearts, bad: !good };
+}
+
+// Платежи игрока для /paysupport: последние 5, с отметкой, можно ли вернуть сразу.
+// Сразу (без владельца) возвращаем, если купленные сердечки ещё не потрачены и прошло не больше REFUND_DAYS.
+export async function userPayments(db, uid, ms = now()) {
+  const u = await one(db, "SELECT hearts FROM users WHERE id = ?", uid);
+  const rows = await all(db, "SELECT rowid AS n, * FROM payments WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 5", uid);
+  return rows.map(p => ({ ...p, auto: !p.refunded && ms - p.created_at <= REFUND_DAYS * 86400e3 && (u ? u.hearts : 0) >= p.hearts }));
+}
+
+// Отметить возврат в базе: списываем купленные сердечки, но не ниже нуля (в журнал — сколько реально списали).
+// Повторный вызов ничего не делает. Возвращает списанное или null, если уже возвращено.
+export async function markRefunded(db, chargeId) {
+  const p = await one(db, "SELECT * FROM payments WHERE charge_id = ?", chargeId);
+  if (!p || p.refunded) return null;
+  const u = await one(db, "SELECT hearts FROM users WHERE id = ?", p.user_id);
+  const take = Math.min(p.hearts, Math.max(0, u ? u.hearts : 0));
+  const t = now();
+  const r = await db.batch([
+    stmt(db, "UPDATE payments SET refunded = 1 WHERE charge_id = ? AND refunded = 0", chargeId),
+    stmt(db, "UPDATE users SET hearts = hearts - ? WHERE id = ? AND changes() = 1", take, p.user_id),
+    stmt(db, "INSERT INTO ledger (user_id, delta, reason, ref, created_at) SELECT ?, ?, 'refund', ?, ? WHERE changes() = 1", p.user_id, -take, chargeId, t),
+  ]);
+  return r[0].meta.changes ? take : null;
 }
 
 // Каталог для экрана: мини-игры, их наборы и что из этого куплено.

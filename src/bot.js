@@ -1,7 +1,8 @@
 // Бот: /start с выбором языка, /language, оплата Stars, /paysupport, уведомления «твоя очередь», команды владельца.
 import { HEART_PACKS } from "./config.js";
-import { heartPack, creditStars, creditStmts, ensureUser, setLang } from "./hearts.js";
+import { heartPack, parsePayload, creditStars, creditStmts, ensureUser, setLang, userPayments, markRefunded } from "./hearts.js";
 import { one, stmt } from "./db.js";
+import { REFUND_DAYS } from "./config.js";
 import { LANGS, LANG_NAMES, t, normLang, userLang, isLang } from "./i18n.js";
 
 export async function tgApi(env, method, body) {
@@ -69,14 +70,70 @@ export async function createStarsInvoice(env, uid, packId, lang) {
 }
 
 const isOwner = (env, id) => String(id) === String(env.OWNER_ID || "");
+const notifyOwner = (env, text, extra) => env.OWNER_ID
+  ? tgApi(env, "sendMessage", { chat_id: env.OWNER_ID, text, ...(extra || {}) }).catch(() => null) : null;
+const fmtDate = ms => new Date(ms + 3 * 3600e3).toISOString().slice(0, 10).split("-").reverse().join(".");
+
+// Вернуть звёзды в Telegram и списать купленные сердечки. Повтор безопасен: второй раз Telegram ответит ошибкой,
+// а если Telegram уже вернул, но база не успела, — CHARGE_ALREADY_REFUNDED тоже считаем успехом.
+async function refundPayment(env, db, p) {
+  if (p.refunded) return { ok: false, error: "уже возвращено", already: true };
+  const r = await tgApi(env, "refundStarPayment", { user_id: p.user_id, telegram_payment_charge_id: p.charge_id });
+  if (!r.ok && !/ALREADY_REFUNDED/i.test(r.description || "")) return { ok: false, error: r.description || "ошибка Telegram" };
+  const took = await markRefunded(db, p.charge_id);
+  return took == null ? { ok: false, error: "уже возвращено", already: true } : { ok: true, took };
+}
+
+// /paysupport: условия возврата и последние платежи игрока с кнопками «↩️ Вернуть».
+async function paySupport(env, db, uid, lang, say) {
+  const pays = await userPayments(db, uid);
+  if (!pays.length) return say(t(lang, "paysupport", { days: REFUND_DAYS }) + "\n\n" + t(lang, "ps_none"));
+  const lines = pays.map(p => `${fmtDate(p.created_at)} — ${p.stars} ⭐ → ${p.hearts} ♥${p.refunded ? " · " + t(lang, "ps_refunded") : ""}`);
+  const kb = pays.filter(p => !p.refunded).map(p => [{ text: t(lang, "ps_refund_btn", { stars: p.stars, date: fmtDate(p.created_at) }), callback_data: `refund:${p.n}` }]);
+  return say(`${t(lang, "paysupport", { days: REFUND_DAYS })}\n\n${t(lang, "ps_list")}\n${lines.join("\n")}`,
+    kb.length ? { reply_markup: { inline_keyboard: kb } } : undefined);
+}
+
+// Нажата кнопка возврата. Игрок: сразу, если сердечки не потрачены и не прошло REFUND_DAYS; иначе — заявка владельцу.
+// Владелец (oref): возврат в любом случае. Возвращает текст ответа на языке нажавшего.
+async function refundButton(env, db, who, byOwner, n) {
+  const p = await one(db, "SELECT rowid AS n, * FROM payments WHERE rowid = ?", n);
+  if (byOwner) {
+    if (!isOwner(env, who)) return "—";
+    if (!p) return "Такого платежа нет.";
+    const r = await refundPayment(env, db, p);
+    if (r.ok) {
+      const pl = await langOf(env, p.user_id);
+      await tgApi(env, "sendMessage", { chat_id: p.user_id, text: t(pl, "ps_done", { stars: p.stars, n: r.took }) }).catch(() => null);
+      return `Звёзды возвращены (${p.stars} ⭐), списано ${r.took} ♥ у ${p.user_id}.`;
+    }
+    return `Не получилось: ${r.error}`;
+  }
+  const lang = await langOf(env, who);
+  if (!p || p.user_id !== who) return t(lang, "ps_not_found");
+  if (p.refunded) return t(lang, "ps_already");
+  const me = (await userPayments(db, who)).find(x => x.n === n);
+  if (me && me.auto) {
+    const r = await refundPayment(env, db, p);
+    if (r.ok) {
+      await notifyOwner(env, `↩️ Автовозврат: ${p.user_id} — ${p.stars} ⭐, списано ${r.took} ♥.`);
+      return t(lang, "ps_done", { stars: p.stars, n: r.took });
+    }
+    if (r.already) return t(lang, "ps_already");
+    return t(lang, "ps_error");
+  }
+  // Сердечки уже потрачены или прошло много времени — решает владелец.
+  const sent = await notifyOwner(env, `🙋 Просьба вернуть звёзды: ${p.user_id} — ${p.stars} ⭐ (${p.hearts} ♥) от ${fmtDate(p.created_at)}. Сердечки уже потрачены или прошло больше ${REFUND_DAYS} дн.`,
+    { reply_markup: { inline_keyboard: [[{ text: `↩️ Вернуть ${p.stars} ⭐`, callback_data: `oref:${p.n}` }]] } });
+  return sent ? t(lang, "ps_requested") : t(lang, "ps_error");
+}
 
 export async function onUpdate(env, db, u) {
   // Telegram спрашивает, можно ли принять оплату: проверяем цену и покупателя.
   if (u.pre_checkout_query) {
     const q = u.pre_checkout_query;
-    const [kind, packId, uid] = String(q.invoice_payload).split(":");
-    const pack = heartPack(packId);
-    const ok = kind === "hearts" && pack && q.currency === "XTR" && q.total_amount === pack.stars && uid === String(q.from.id);
+    const p = parsePayload(q.invoice_payload);
+    const ok = p && q.currency === "XTR" && q.total_amount === p.pack.stars && p.uid === q.from.id;
     return tgApi(env, "answerPreCheckoutQuery", ok
       ? { pre_checkout_query_id: q.id, ok: true }
       : { pre_checkout_query_id: q.id, ok: false, error_message: t(await langOf(env, q.from.id), "price_changed") });
@@ -98,6 +155,12 @@ export async function onUpdate(env, db, u) {
       const w = welcome(env, a, INV.test(b || "") ? b : "");
       return msg && tgApi(env, "editMessageText", { chat_id: msg.chat.id, message_id: msg.message_id, ...w });
     }
+    // «↩️ Вернуть» в /paysupport (refund:<номер платежа>) и «Вернуть» у владельца (oref:<номер>).
+    if ((kind === "refund" || kind === "oref") && /^\d+$/.test(a || "")) {
+      const done = await refundButton(env, db, c.from.id, kind === "oref", Number(a));
+      await tgApi(env, "answerCallbackQuery", { callback_query_id: c.id });
+      return msg && tgApi(env, "sendMessage", { chat_id: msg.chat.id, text: done });
+    }
     return tgApi(env, "answerCallbackQuery", { callback_query_id: c.id });
   }
 
@@ -109,8 +172,10 @@ export async function onUpdate(env, db, u) {
 
   if (m.successful_payment) {
     const sp = m.successful_payment;
-    const got = await creditStars(db, from, sp.telegram_payment_charge_id, sp.invoice_payload, sp.total_amount);
-    return say(got ? t(await lang(), "paid", { n: got }) : t(await lang(), "paid_dup"));
+    const r = await creditStars(db, from, sp.telegram_payment_charge_id, sp.invoice_payload, sp.total_amount, sp.currency);
+    const l = await lang();
+    if (r.bad || r.hearts) await notifyOwner(env, `${r.bad ? "⚠️ Платёж не совпал со счётом, сердечки не начислены (вернуть: /paysupport у игрока или /refund)." : "💰 Покупка"}: ${m.from.first_name || ""} (${from}) — ${sp.total_amount} ⭐ → ${r.hearts} ♥`);
+    return say(r.dup ? t(l, "paid_dup") : r.bad ? t(l, "paid_bad") : t(l, "paid", { n: r.hearts }));
   }
 
   const text = (m.text || "").trim();
@@ -127,7 +192,7 @@ export async function onUpdate(env, db, u) {
     return say(w.text, { reply_markup: w.reply_markup });
   }
   if (cmd === "/language" || cmd === "/lang") return say(t("ru", "choose_lang"), langKeyboard(""));
-  if (cmd === "/paysupport") return say(t(await lang(), "paysupport"));
+  if (cmd === "/paysupport") return paySupport(env, db, from, await lang(), say);
   if (cmd === "/terms") {
     const l = await lang();
     return say(t(l, "terms", { packs: HEART_PACKS.map(p => `${p.hearts} ♥ = ${p.stars} ⭐`).join(", ") }));
@@ -140,14 +205,8 @@ export async function onUpdate(env, db, u) {
     const p = await one(db, "SELECT * FROM payments WHERE charge_id = ?", arg);
     if (!p) return say("Такого платежа нет.");
     if (p.refunded) return say("Уже возвращено.");
-    const r = await tgApi(env, "refundStarPayment", { user_id: p.user_id, telegram_payment_charge_id: p.charge_id });
-    if (!r.ok) return say(`Не получилось: ${r.description || "ошибка"}`);
-    await db.batch([
-      stmt(db, "UPDATE payments SET refunded = 1 WHERE charge_id = ?", p.charge_id),
-      stmt(db, "UPDATE users SET hearts = MAX(0, hearts - ?) WHERE id = ?", p.hearts, p.user_id),
-      stmt(db, "INSERT INTO ledger (user_id, delta, reason, ref, created_at) VALUES (?, ?, 'refund', ?, ?)", p.user_id, -p.hearts, p.charge_id, Date.now()),
-    ]);
-    return say(`Звёзды возвращены, ${p.hearts} ♥ списаны у ${p.user_id}.`);
+    const r = await refundPayment(env, db, p);
+    return say(r.ok ? `Звёзды возвращены, списано ${r.took} ♥ у ${p.user_id}.` : `Не получилось: ${r.error}`);
   }
   if (cmd === "/payments") {
     const rows = (await db.prepare("SELECT charge_id, user_id, stars, refunded FROM payments ORDER BY created_at DESC LIMIT 10").all()).results;

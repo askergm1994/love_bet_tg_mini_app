@@ -131,8 +131,19 @@ async function shop() {
   $app.querySelectorAll("[data-pack]").forEach(btn => btn.onclick = async () => {
     const r = await act("POST", "/stars-invoice", { pack: btn.dataset.pack });
     if (!tg || !tg.openInvoice) return toast(t("pay_tg_only"));
-    tg.openInvoice(r.link, status => {
-      if (status === "paid") { haptic("ok"); toast(t("paid_thanks")); setTimeout(shop, 1200); }
+    const before = ME.user.hearts;
+    tg.openInvoice(r.link, async status => {
+      if (status === "cancelled") return toast(t("pay_cancelled"));
+      if (status === "failed") return toast(t("pay_failed"));
+      if (status !== "paid") return; // pending — дождёмся сообщения бота
+      haptic("ok"); toast(t("paid_thanks"));
+      // Сердечки начисляет бот, когда Telegram пришлёт successful_payment: ждём до ~10 с, пока баланс обновится.
+      for (let i = 0; i < 8; i++) {
+        await new Promise(r => setTimeout(r, 1200));
+        if (ROUTE !== "shop") return;
+        if ((await loadMe()).user.hearts !== before) break;
+      }
+      if (ROUTE === "shop") shop();
     });
   });
 }
