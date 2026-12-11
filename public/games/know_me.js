@@ -6,12 +6,13 @@ export function playStage(root, v, ctx) {
   const answers = { ...(v.answers || {}) };
   let i = qs.findIndex(q => answers[q.q] == null);
   if (i < 0) i = qs.length; // всё отвечено — экран «Готово»
-  const title = v.stage.kind === "self" ? t("about_you") : t("guess_choice", { name: ctx.esc(v.partner.name) });
+  const title = v.stage.kind === "self" ? t("about_you") : t("guess_choice", { name: v.partner ? ctx.esc(v.partner.name) : t("partner_word") });
   const hint = v.stage.kind === "self" ? t("hint_self") : t("hint_guess");
 
   const total = qs.filter(q => !q.bonus).length; // в счётчике только основные вопросы: «3/10»
   // Угадывание: сервер сразу говорит, угадал ли игрок; такую догадку уже не поменять.
   const guess = v.stage.kind === "guess";
+  let live = guess && v.liveCheck; // партнёр ещё не ответил о себе — догадки проверятся в конце
   const checks = { ...(v.checks || {}) };
   let busy = false;
   const tally = () => { const c = Object.values(checks); return { hit: c.filter(x => x.hit).length, miss: c.filter(x => !x.hit).length }; };
@@ -36,9 +37,10 @@ export function playStage(root, v, ctx) {
     root.innerHTML = `${ctx.header}<h1>${title}</h1>
       <div class="qhead"><span class="counter">${counter}</span><span class="muted">${t("left", { n: qs.length - answered })}</span></div>
       <div class="progress"><i style="width:${pct}%"></i></div>
-      ${guess ? `<div class="tally"><span class="t-hit">❤️ ${t("t_hit")} <b id="th">${tally().hit}</b></span>
+      ${live ? `<div class="tally"><span class="t-hit">❤️ ${t("t_hit")} <b id="th">${tally().hit}</b></span>
         <span class="t-miss">💔 ${t("t_miss")} <b id="tm">${tally().miss}</b></span></div>` : ""}
       ${i === 0 ? `<p class="muted">${hint}</p>` : ""}
+      ${guess && !live && i === 0 ? `<p class="muted">${t("hint_guess_later")}</p>` : ""}
       ${q.bonus ? `<span class="bonus-tag">${t("tie_only")}</span>` : ""}
       <div class="qtext">${ctx.esc(q.text)}</div>${body}
       <div class="nav" style="margin-top:16px">${i > 0 ? `<button class="btn secondary" id="prev">${t("back")}</button>` : ""}
@@ -79,6 +81,7 @@ export function playStage(root, v, ctx) {
     if (guess && r && typeof r.hit === "boolean") {
       // показываем отметку на этом же вопросе, анимацию сердечка, потом сами идём дальше
       checks[q.q] = { hit: r.hit, right: r.right };
+      live = true; // партнёр успел ответить о себе — дальше проверяем сразу
       render();
       ctx.haptic(r.hit ? "ok" : "bad");
       const el = root.querySelector(`[data-opt="${CSS.escape(String(value))}"]`);
