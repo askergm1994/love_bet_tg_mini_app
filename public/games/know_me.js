@@ -17,9 +17,11 @@ export function playStage(root, v, ctx) {
     const answered = qs.filter(x => answers[x.q] != null).length;
     const pct = Math.round((answered / qs.length) * 100);
     const counter = q.bonus ? "Запасной вопрос" : `Вопрос ${i + 1}/${total}`;
+    // картинки показываем, только если они есть у всех 4 вариантов, иначе у всех эмодзи
+    const pics = q.type === "choice" && q.options.every(o => o.img);
     const body = q.type === "number" ? numberBody(q) : `<div class="options">${q.options.map(o => `
-        <button class="option ${o.img ? "pic" : ""} ${answers[q.q] === o.id ? "on" : ""}" data-opt="${ctx.esc(o.id)}">
-          ${o.img ? `<img src="${ctx.esc(o.img)}" alt="" loading="eager" decoding="async">` : `<span class="emoji">${o.emoji || ""}</span>`}
+        <button class="option ${pics ? "pic" : ""} ${answers[q.q] === o.id ? "on" : ""}" data-opt="${ctx.esc(o.id)}">
+          ${pics ? `<img src="${ctx.esc(o.img)}" alt="" loading="eager" decoding="async">` : `<span class="emoji">${o.emoji || ""}</span>`}
           <span class="label">${ctx.esc(o.label)}</span></button>`).join("")}</div>`;
     const canNext = q.type === "number" || answers[q.q] != null;
     root.innerHTML = `${ctx.header}<h1>${title}</h1>
