@@ -1,4 +1,5 @@
 // «Ставка на любовь» — экраны оболочки. Мини-игры подключаются из games/<id>.js.
+import { balanceFx, guessFx, bump } from "./fx.js";
 import { t, setLang, getLang, normLang, LANGS, LANG_FLAGS, LANG_NAMES } from "./i18n.js";
 const tg = window.Telegram && window.Telegram.WebApp;
 const $app = document.getElementById("app");
@@ -8,7 +9,7 @@ const qs = new URLSearchParams(location.search);
 const DEV_USER = qs.get("dev");
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const haptic = kind => { try { tg && tg.HapticFeedback && (kind === "ok" ? tg.HapticFeedback.notificationOccurred("success") : tg.HapticFeedback.impactOccurred("light")); } catch (e) {} };
+const haptic = kind => { try { tg && tg.HapticFeedback && (kind === "ok" ? tg.HapticFeedback.notificationOccurred("success") : kind === "bad" ? tg.HapticFeedback.notificationOccurred("error") : tg.HapticFeedback.impactOccurred("light")); } catch (e) {} };
 
 function toast(text) {
   const t = document.getElementById("toast");
@@ -44,7 +45,26 @@ function top(back) {
     <span class="top-right"><button class="langbtn" data-lang-menu title="${esc(LANG_NAMES[getLang()])}">${LANG_FLAGS[getLang()]}</button>
     <span class="balance">${ME ? ME.user.hearts : "…"} ♥</span></span></div>`;
 }
+// Баланс, который игрок уже видел. Если он изменился не на глазах (партнёр принял приглашение, пришла оплата,
+// бонус), после отрисовки экрана сердечки «утекают» или прилетают к балансу.
+let shownHearts = null;
+function syncBalance() {
+  if (!ME) return;
+  const from = shownHearts, to = ME.user.hearts;
+  shownHearts = to;
+  if (from != null && from !== to) balanceFx(from, to);
+}
+// Трата на глазах: сердечки летят с баланса к кнопке, потом экран перерисовывается.
+async function spend(btn, doIt) {
+  const before = ME.user.hearts;
+  const r = await act("POST", "/buy", doIt);
+  await loadMe();
+  shownHearts = ME.user.hearts;
+  await balanceFx(before, ME.user.hearts, btn);
+  return r;
+}
 function bind(root = $app) {
+  syncBalance();
   root.querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go));
   root.querySelectorAll("[data-lang-menu]").forEach(b => b.onclick = () => langModal());
 }
@@ -112,8 +132,8 @@ async function home() {
   const b = document.getElementById("bonus");
   if (b) b.onclick = async () => { const r = await act("POST", "/bonus"); haptic("ok"); toast(`+${r.added} ♥`); home(); };
   $app.querySelectorAll("[data-buy]").forEach(btn => btn.onclick = async () => {
-    try { await act("POST", "/buy", { item: btn.dataset.buy }); haptic("ok"); toast(t("bought")); home(); }
-    catch (e) { if (e.code === "no_hearts") shop(); }
+    try { btn.disabled = true; await spend(btn, { item: btn.dataset.buy }); haptic("ok"); toast(t("bought")); home(); }
+    catch (e) { btn.disabled = false; if (e.code === "no_hearts") shop(); }
   });
 }
 
@@ -160,7 +180,7 @@ async function newGame(type) {
     <p class="muted">${t("new_game_info", { n: ME.invitePrice })}</p>`;
   bind();
   $app.querySelectorAll("[data-buypack]").forEach(b => b.onclick = async () => {
-    try { await act("POST", "/buy", { item: `pack:${type}:${b.dataset.buypack}` }); haptic("ok"); newGame(type); } catch (e) { if (e.code === "no_hearts") shop(); }
+    try { b.disabled = true; await spend(b, { item: `pack:${type}:${b.dataset.buypack}` }); haptic("ok"); newGame(type); } catch (e) { b.disabled = false; if (e.code === "no_hearts") shop(); }
   });
   $app.querySelectorAll("[data-pack]").forEach(b => b.onclick = async () => {
     try { const g = await act("POST", "/games", { type, pack: b.dataset.pack }); gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); }
@@ -292,7 +312,7 @@ async function playingView(v) {
   if (v.stage.turn === "me") {
     const mod = await import(`./games/${v.type}.js`);
     return mod.playStage($app, v, {
-      api: (m, p, b) => act(m, `/games/${v.id}${p}`, b), haptic, toast, esc, t, header: top("home"), bind,
+      api: (m, p, b) => act(m, `/games/${v.id}${p}`, b), haptic, toast, esc, t, header: top("home"), bind, fx: { guessFx, bump },
       done: nv => { haptic("ok"); gameScreen(nv.id, nv); },
     });
   }

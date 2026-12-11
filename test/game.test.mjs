@@ -172,7 +172,16 @@ test("полная игра: 4 этапа по очереди, ответы ск
   // Тимур угадывает: 7 из 10 «b»
   const tg = await call(TIM, "GET", `/games/${id}`);
   assert.match(tg.questions[0].text, /выберет Алина\?/);
-  await answerAll(call, TIM, id, { choice: q => (q < 7 ? "b" : "c"), number: 40 });
+  // Догадка проверяется сразу: промах показывает верный ответ, и поменять её уже нельзя
+  const miss = await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: slot(tg.questions[0], "c") });
+  assert.deepEqual({ ...miss, http: undefined }, { http: undefined, ok: true, hit: false, right: slot(tg.questions[0], "b") });
+  assert.equal((await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: slot(tg.questions[0], "b") })).error, "locked");
+  assert.deepEqual((await call(TIM, "GET", `/games/${id}`)).checks, { 0: { hit: false, right: slot(tg.questions[0], "b") } });
+  const hit = await call(TIM, "POST", `/games/${id}/answer`, { q: 1, value: slot(tg.questions[1], "b") });
+  assert.deepEqual({ ...hit, http: undefined }, { http: undefined, ok: true, hit: true });
+  // «угадай число» не проверяется сразу
+  assert.equal((await call(TIM, "POST", `/games/${id}/answer`, { q: 10, value: 40 })).hit, undefined);
+  await answerAll(call, TIM, id, { choice: q => (q > 0 && q < 8 ? "b" : "c"), number: 40 });
   // Алина угадывает: 4 из 10 «a»
   const fin = await answerAll(call, ALINA, id, { choice: q => (q < 4 ? "a" : "d"), number: 30 });
   assert.equal(fin.status, "finished");
@@ -182,7 +191,8 @@ test("полная игра: 4 этапа по очереди, ответы ск
   assert.equal(fin.result.roulette, null);
   const t = await call(TIM, "GET", `/games/${id}`);
   assert.equal(t.result.winner, "me");
-  assert.equal(t.result.details[0].myHit, true);
+  assert.equal(t.result.details[0].myHit, false);
+  assert.equal(t.result.details[1].myHit, true);
   assert.equal(t.stakes.partner.text, "Ужин");
   // приз отмечает только победитель
   assert.equal((await call(ALINA, "POST", `/games/${id}/prize`)).error, "forbidden");
