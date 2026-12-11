@@ -39,7 +39,10 @@ function rng(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 export function pickOptions(question, seed, q) {
-  const pool = question.options.slice();
+  // Если фото есть не у всех вариантов, но хотя бы у четырёх, выбираем только из вариантов с фото:
+  // так вопрос всегда показывается с картинками. Когда появятся фото остальных, они вернутся в пул.
+  const withImg = question.options.filter(o => o.img);
+  const pool = (withImg.length >= OPTIONS_PER_QUESTION ? withImg : question.options).slice();
   const rnd = rng(hash(`${seed}:${q}:${question.id}`));
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
   return pool.slice(0, OPTIONS_PER_QUESTION);

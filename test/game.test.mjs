@@ -369,3 +369,12 @@ test("Stars: /paysupport — возврат сразу, пока сердечк�
   const led = env.DB.raw.prepare("SELECT delta FROM ledger WHERE user_id = ? AND reason = 'refund' ORDER BY id").all(TIM.id).map(r => r.delta);
   assert.deepEqual(led, [-700, -40]);
 });
+
+test("если фото есть хотя бы у 4 вариантов, в игре показываются только варианты с фото", async () => {
+  const { pickOptions } = await import("../src/games/know_me/index.js");
+  const { PACKS } = await import("../src/games/know_me/packs.js");
+  for (const [qi, q] of PACKS.base.questions.entries()) {
+    if (q.options.filter(o => o.img).length < 4) continue;
+    for (let s = 0; s < 50; s++) assert.ok(pickOptions(q, `g${s}`, qi).every(o => o.img), q.id);
+  }
+});
