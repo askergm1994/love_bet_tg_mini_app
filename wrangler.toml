@@ -1,0 +1,22 @@
+name = "love-bet"
+main = "src/worker.js"
+compatibility_date = "2026-11-01"
+
+# Экраны мини-приложения (папка public/) отдаёт сам Worker.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "love-bet"
+database_id = "ВСТАВЬТЕ_ID_ПОСЛЕ_wrangler_d1_create"
+migrations_dir = "migrations"
+
+[vars]
+APP_URL = "https://love-bet.<ваш-аккаунт>.workers.dev/"
+BOT_USERNAME = ""
+APP_SHORT_NAME = ""
+OWNER_ID = ""
+DEV_AUTH = "0"
+# Секреты задаются командой wrangler secret put: BOT_TOKEN, WEBHOOK_SECRET

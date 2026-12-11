@@ -1,0 +1,15 @@
+{
+  "name": "love-bet",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --no-warnings test/*.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:migrate": "wrangler d1 migrations apply love-bet --remote",
+    "db:migrate:local": "wrangler d1 migrations apply love-bet --local"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}
