@@ -43,6 +43,9 @@ export function inviteLink(env, code) {
 
 // ── Создание игры и приглашение ────────────────────────────────────────────
 
+// Выбор вариантов игры: сохранённый план (новые игры) или id игры как seed (старые).
+const optSel = g => ({ seed: g.id, plan: g.options ? JSON.parse(g.options) : null });
+
 export async function createGame(db, env, user, { type, pack = "base" }) {
   const game = GAMES[type];
   if (!game) fail("bad_game", "e_bad_game");
@@ -55,9 +58,15 @@ export async function createGame(db, env, user, { type, pack = "base" }) {
   const open = await one(db, "SELECT COUNT(*) AS n FROM games WHERE creator_id = ? AND status = 'invited' AND expires_at > ?", user.id, now());
   if (open.n >= MAX_OPEN_INVITES) fail("too_many", "e_too_many");
   const id = randomId(12), code = randomId(10), t = now();
+  // Варианты ответов выбираются сразу (создатель играет, не дожидаясь партнёра): сначала те, что
+  // создатель ещё не видел в своих прошлых играх этого набора. Партнёр получает те же варианты.
+  const past = await all(db, `SELECT g.options FROM games g JOIN players p ON p.game_id = g.id AND p.user_id = ?
+                              WHERE g.game_type = ? AND g.pack = ? AND g.options IS NOT NULL
+                              ORDER BY g.created_at DESC LIMIT 20`, user.id, type, pack);
+  const plan = game.planOptions ? JSON.stringify(game.planOptions(pack, id, past.map(x => JSON.parse(x.options)))) : null;
   await db.batch([
-    stmt(db, `INSERT INTO games (id, game_type, pack, creator_id, invite_code, status, created_at, expires_at)
-              VALUES (?, ?, ?, ?, ?, 'invited', ?, ?)`, id, type, pack, user.id, code, t, t + INVITE_TTL_MS),
+    stmt(db, `INSERT INTO games (id, game_type, pack, creator_id, invite_code, status, created_at, expires_at, options)
+              VALUES (?, ?, ?, ?, ?, 'invited', ?, ?, ?)`, id, type, pack, user.id, code, t, t + INVITE_TTL_MS, plan),
     stmt(db, "INSERT INTO players (game_id, user_id) VALUES (?, ?)", id, user.id),
   ]);
   return { view: await view(db, env, id, user.id, user.lang), notify: [] };
@@ -195,7 +204,7 @@ async function myPhase(db, user, gameId) {
 
 export async function answer(db, env, user, gameId, q, value) {
   const { g, game, kind } = await myPhase(db, user, gameId);
-  const v = game.validate(g.pack, Number(q), value, g.id);
+  const v = game.validate(g.pack, Number(q), value, optSel(g));
   if (v == null) fail("bad_answer", "e_bad_answer");
   // Угадывание: сразу говорим, угадал ли игрок, поэтому такую догадку потом менять нельзя.
   const check = kind === "guess" ? await guessCheck(db, g, game, user.id, Number(q), v) : null;
@@ -328,7 +337,7 @@ export async function view(db, env, gameId, uid, lang) {
     if (ns.waitFor) v.waitFor = ns.waitFor;
     if (ns.step === "self" || ns.step === "guess") {
       v.stage = { kind: ns.step }; // для экрана мини-игры
-      v.questions = game.questions(g.pack, ns.step, partner && partner.name, g.id, lang);
+      v.questions = game.questions(g.pack, ns.step, partner && partner.name, optSel(g), lang);
       const mine = await all(db, "SELECT q, value FROM answers WHERE game_id = ? AND user_id = ? AND kind = ?", g.id, uid, ns.step);
       v.answers = Object.fromEntries(mine.map(r => [r.q, r.value]));
       // Для угадывания — какие догадки уже проверены: счётчик «угадал / не угадал» и блокировка ответа.
@@ -360,7 +369,7 @@ export async function view(db, env, gameId, uid, lang) {
         myGuess: mineIsA ? d.aGuess : d.bGuess, partnerSelf: mineIsA ? d.bSelf : d.aSelf, myHit: mineIsA ? d.aHit : d.bHit,
         partnerGuess: mineIsA ? d.bGuess : d.aGuess, mySelf: mineIsA ? d.aSelf : d.bSelf, partnerHit: mineIsA ? d.bHit : d.aHit,
       })),
-      options: game.options(g.pack, g.id, lang),
+      options: game.options(g.pack, optSel(g), lang),
       roulette: r.roulette ? {
         angle: r.roulette.angle, landed: r.roulette.landed,
         sectors: r.roulette.sectors.map(s => ({ share: s.share, key: s.key,
