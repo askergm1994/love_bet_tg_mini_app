@@ -38,12 +38,45 @@ function rng(seed) {
   return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a);
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-export function pickOptions(question, seed, q) {
-  const pool = question.options.slice();
-  const rnd = rng(hash(`${seed}:${q}:${question.id}`));
-  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  return pool.slice(0, OPTIONS_PER_QUESTION);
+// Пул темы: если фото есть не у всех вариантов, но хотя бы у четырёх, берём только варианты с фото,
+// чтобы вопрос всегда показывался с картинками. Когда появятся фото остальных, они вернутся в пул.
+function poolOf(question) {
+  const withImg = question.options.filter(o => o.img);
+  return (withImg.length >= OPTIONS_PER_QUESTION ? withImg : question.options).slice();
 }
+function shuffle(arr, rnd) {
+  for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+  return arr;
+}
+
+// sel — id игры (старые игры) или { seed, plan }: plan — заранее выбранные id вариантов по вопросам,
+// сохранённые в игре при старте (см. planOptions). Оба игрока получают одни и те же варианты.
+export function pickOptions(question, sel, q) {
+  const seed = sel && typeof sel === "object" ? sel.seed : sel;
+  const plan = sel && typeof sel === "object" && sel.plan ? sel.plan[q] : null;
+  if (plan) {
+    const byId = new Map(question.options.map(o => [o.id, o]));
+    const picked = plan.map(id => byId.get(id)).filter(Boolean);
+    if (picked.length === OPTIONS_PER_QUESTION) return picked;
+  }
+  return shuffle(poolOf(question), rng(hash(`${seed}:${q}:${question.id}`))).slice(0, OPTIONS_PER_QUESTION);
+}
+
+// План вариантов для новой игры: в каждом вопросе сначала берём варианты, которые эта пара
+// ещё не видела или видела реже и давнее всего. history — планы прошлых игр пары, от новых к старым.
+export function planOptions(packId, seed, history = []) {
+  return PACKS[packId].questions.map((question, q) => {
+    const rnd = rng(hash(`${seed}:${q}:${question.id}:plan`));
+    const seen = new Map(); // id → { n, last }
+    history.forEach((plan, age) => (plan && plan[q] || []).forEach(id => {
+      const x = seen.get(id) || { n: 0, last: age }; x.n++; x.last = Math.min(x.last, age); seen.set(id, x);
+    }));
+    const ranked = shuffle(poolOf(question), rnd).map((o, k) => ({ o, k, s: seen.get(o.id) || { n: 0, last: Infinity } }))
+      .sort((a, b) => a.s.n - b.s.n || b.s.last - a.s.last || a.k - b.k);
+    return shuffle(ranked.slice(0, OPTIONS_PER_QUESTION).map(x => x.o.id), rnd);
+  });
+}
+
 const fill = (text, name) => text.replace("{name}", () => name);
 
 const NUMBER_Q = 10; // номер скрытого 11-го вопроса (считаем с нуля)
@@ -61,14 +94,10 @@ export default {
   questionTitle(packId, q, lang) { const x = pack(packId, lang).questions[q]; return x ? x.title : ""; },
   numberText(packId, lang) { return pack(packId, lang).number.text; },
 
-  // 4 этапа: каждый отвечает о себе, затем каждый угадывает. Первый проходит каждый этап раньше.
-  stages() {
-    return [
-      { player: "first", kind: "self" },
-      { player: "second", kind: "self" },
-      { player: "first", kind: "guess" },
-      { player: "second", kind: "guess" },
-    ];
+  // Части игры у каждого игрока: сначала о себе, потом угадывание.
+  // Угадывать можно, когда партнёр ответил о себе: так каждая догадка сразу проверяется.
+  phases() {
+    return [{ kind: "self" }, { kind: "guess", needsPartner: "self" }];
   },
 
   // Вопросы этапа для игрока. partnerName нужен для угадывания, seed (id игры) — для выбора 4 вариантов из пула.
@@ -87,6 +116,8 @@ export default {
   },
 
   // Варианты, показанные в этой игре, по номерам вопросов — для разбора результата.
+  planOptions,
+
   options(packId, seed, lang = "ru") { return pack(packId, lang).questions.map((q, i) => pickOptions(q, seed, i)); },
 
   questionCount(packId) { return PACKS[packId].questions.length + 1; },
@@ -103,6 +134,12 @@ export default {
     const question = pack.questions[q];
     if (!question) return null;
     return pickOptions(question, seed, q).some(o => o.id === value) ? String(value) : null;
+  },
+
+  // Угадал ли догадку: true/false; null — вопрос не проверяется сразу («угадай число» — только для ничьей).
+  isHit(packId, q, guess, partnerSelf) {
+    if (q === NUMBER_Q || !PACKS[packId].questions[q]) return null;
+    return guess != null && guess === partnerSelf;
   },
 
   // a и b — { self: {q: value}, guess: {q: value} }. Счёт = сколько догадок совпало с ответом партнёра.

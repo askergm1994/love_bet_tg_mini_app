@@ -112,13 +112,10 @@ test("приложение: смена языка, вопросы, ставки,
   await call(ALINA, "POST", `/invite/${g.invite.code}/accept`);
   // Тиму (en) уведомление на английском
   const n = sent.find(s => s.body.chat_id === TIM.id);
-  assert.equal(n.body.text, "Alina accepted your invitation! Decide who goes first and place your bets 💘");
+  assert.equal(n.body.text, "Alina accepted your invitation! As soon as they answer about themselves, you can start guessing 💘");
   assert.equal(n.body.reply_markup.inline_keyboard[0][0].text, "Open game");
-  await call(TIM, "POST", `/games/${g.id}/first`, { choice: "me" });
   await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" });
   await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "money", amount: 300 });
-  await call(TIM, "POST", `/games/${g.id}/confirm`);
-  await call(ALINA, "POST", `/games/${g.id}/confirm`);
   const vt = await call(TIM, "GET", `/games/${g.id}`);
   assert.equal(vt.questions[0].text, "Which car would you choose?");
   assert.equal(vt.stakes.me.text, "Dinner");

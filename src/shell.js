@@ -1,4 +1,5 @@
-// Оболочка «Ставка на любовь»: пара по ссылке, кто первый, ставки, этапы мини-игры, итог и рулетка.
+// Оболочка «Ставка на любовь»: пара по ссылке, ставки, части мини-игры, итог и рулетка.
+// Каждый играет свою часть сразу, не дожидаясь партнёра: ставка → о себе → угадывание (когда партнёр ответил о себе).
 // Каждая функция возвращает { view?, notify: [{ to, key, vars, game }] } — уведомления отправляет бот на языке получателя.
 import { HEARTS, INVITE_TTL_MS, STAKES, ROULETTE } from "./config.js";
 import { GAMES, gameItem, packItem } from "./games/index.js";
@@ -30,8 +31,6 @@ function member(g, uid) {
   if (g.creator_id !== uid && g.partner_id !== uid) fail("forbidden", "e_not_yours", 403);
 }
 const partnerOf = (g, uid) => (g.creator_id === uid ? g.partner_id : g.creator_id);
-const secondOf = g => (g.first_id === g.creator_id ? g.partner_id : g.creator_id);
-const stageOwner = (g, st) => (st.player === "first" ? g.first_id : secondOf(g));
 const stakeText = (p, lang) => !p || !p.stake_type ? null
   : p.stake_type === "money" ? `${p.stake_amount} ${t(lang, "currency")}` : t(lang, `stake_${p.stake_type}`);
 
@@ -43,6 +42,9 @@ export function inviteLink(env, code) {
 }
 
 // ── Создание игры и приглашение ────────────────────────────────────────────
+
+// Выбор вариантов игры: сохранённый план (новые игры) или id игры как seed (старые).
+const optSel = g => ({ seed: g.id, plan: g.options ? JSON.parse(g.options) : null });
 
 export async function createGame(db, env, user, { type, pack = "base" }) {
   const game = GAMES[type];
@@ -56,9 +58,15 @@ export async function createGame(db, env, user, { type, pack = "base" }) {
   const open = await one(db, "SELECT COUNT(*) AS n FROM games WHERE creator_id = ? AND status = 'invited' AND expires_at > ?", user.id, now());
   if (open.n >= MAX_OPEN_INVITES) fail("too_many", "e_too_many");
   const id = randomId(12), code = randomId(10), t = now();
+  // Варианты ответов выбираются сразу (создатель играет, не дожидаясь партнёра): сначала те, что
+  // создатель ещё не видел в своих прошлых играх этого набора. Партнёр получает те же варианты.
+  const past = await all(db, `SELECT g.options FROM games g JOIN players p ON p.game_id = g.id AND p.user_id = ?
+                              WHERE g.game_type = ? AND g.pack = ? AND g.options IS NOT NULL
+                              ORDER BY g.created_at DESC LIMIT 20`, user.id, type, pack);
+  const plan = game.planOptions ? JSON.stringify(game.planOptions(pack, id, past.map(x => JSON.parse(x.options)))) : null;
   await db.batch([
-    stmt(db, `INSERT INTO games (id, game_type, pack, creator_id, invite_code, status, created_at, expires_at)
-              VALUES (?, ?, ?, ?, ?, 'invited', ?, ?)`, id, type, pack, user.id, code, t, t + INVITE_TTL_MS),
+    stmt(db, `INSERT INTO games (id, game_type, pack, creator_id, invite_code, status, created_at, expires_at, options)
+              VALUES (?, ?, ?, ?, ?, 'invited', ?, ?, ?)`, id, type, pack, user.id, code, t, t + INVITE_TTL_MS, plan),
     stmt(db, "INSERT INTO players (game_id, user_id) VALUES (?, ?)", id, user.id),
   ]);
   return { view: await view(db, env, id, user.id, user.lang), notify: [] };
@@ -85,7 +93,7 @@ export async function accept(db, env, user, code) {
   const t = now();
   if (g.expires_at <= t) fail("expired", "e_expired");
   const r = await db.batch([
-    stmt(db, `UPDATE games SET partner_id = ?, status = 'setup', accepted_at = ?
+    stmt(db, `UPDATE games SET partner_id = ?, status = 'playing', accepted_at = ?
               WHERE id = ? AND status = 'invited' AND partner_id IS NULL AND expires_at > ?
                 AND (SELECT hearts FROM users WHERE id = ?) >= ?`, user.id, t, g.id, t, g.creator_id, HEARTS.invite),
     stmt(db, "UPDATE users SET hearts = hearts - ? WHERE id = ? AND changes() = 1", HEARTS.invite, g.creator_id),
@@ -121,35 +129,56 @@ export async function cancel(db, env, user, gameId) {
   return { view: await view(db, env, g.id, user.id, user.lang), notify: [] };
 }
 
-// ── Подготовка: кто первый и ставки ────────────────────────────────────────
+// Ссылка сгорела (или её надо отправить заново): новая ссылка ещё на 48 ч, ответы создателя сохраняются.
+export async function renewInvite(db, env, user, gameId) {
+  const g = await loadGame(db, gameId);
+  if (g.creator_id !== user.id) fail("forbidden", "e_cancel_creator", 403);
+  if (g.partner_id || !["invited", "expired"].includes(g.status)) fail("bad_state", "e_renew_late");
+  const code = randomId(10), t = now();
+  await run(db, "UPDATE games SET invite_code = ?, expires_at = ? WHERE id = ? AND partner_id IS NULL", code, t + INVITE_TTL_MS, g.id);
+  return { view: await view(db, env, g.id, user.id, user.lang), notify: [] };
+}
 
-async function setupGame(db, user, gameId) {
+// ── Шаги игрока ───────────────────────────────────────────────────────────
+
+// Что игроку делать сейчас. me/partner — строки players (partner = null, пока партнёр не принял).
+//   stake   — выбрать ставку;
+//   self    — ответить о себе;
+//   guess   — угадывать ответы партнёра (если партнёр уже ответил о себе, каждая догадка проверяется сразу,
+//             иначе — что угадал, видно в итоге);
+//   invite  — свою часть сделал, ждём, когда партнёр примет приглашение;
+//   wait    — ждём партнёра (waitFor: stake / self / guess).
+// Подтверждать ставки не нужно (решение Гасана): выбрал ставку — сразу играешь.
+export function nextStep(me, partner) {
+  if (!me.stake_type) return { step: "stake" };
+  if (!me.self_done) return { step: "self" };
+  if (!me.guess_done) return { step: "guess" }; // угадывать можно сразу, не дожидаясь ответов партнёра
+  if (!partner) return { step: "invite" };
+  if (!partner.stake_type) return { step: "wait", waitFor: "stake" };
+  if (!partner.self_done) return { step: "wait", waitFor: "self" };
+  return { step: "wait", waitFor: "guess" };
+}
+const isMyTurn = step => ["stake", "self", "guess"].includes(step);
+
+// Игра, в которой игрок может действовать: своя, не завершена и не отменена (сгоревшая ссылка не мешает играть свою часть).
+async function activeGame(db, user, gameId) {
   const g = await loadGame(db, gameId);
   member(g, user.id);
-  if (g.status !== "setup") fail("bad_state", "e_setup_only");
-  return g;
-}
-const resetConfirm = (db, gameId) => stmt(db, "UPDATE players SET confirmed = 0 WHERE game_id = ?", gameId);
-
-export async function chooseFirst(db, env, user, gameId, choice, rnd = secureRandom) {
-  const g = await setupGame(db, user, gameId);
-  const partner = partnerOf(g, user.id);
-  const first = choice === "me" ? user.id : choice === "partner" ? partner
-    : choice === "random" ? (rnd() < 0.5 ? user.id : partner) : fail("bad_choice", "e_bad_choice");
-  await db.batch([stmt(db, "UPDATE games SET first_id = ? WHERE id = ?", first, g.id), resetConfirm(db, g.id)]);
-  const key = `n_first_${choice === "random" ? "lot" : "chose"}_${first === partner ? "you" : "other"}`;
-  return {
-    view: await view(db, env, g.id, user.id, user.lang),
-    notify: [{ to: partner, game: g.id, key, vars: { name: user.first_name, first: user.first_name } }],
-  };
+  if (!["invited", "expired", "playing"].includes(g.status)) fail("bad_state", "e_not_time");
+  const players = await loadPlayers(db, g.id);
+  const me = players.find(p => p.user_id === user.id);
+  const partner = players.find(p => p.user_id !== user.id) || null;
+  return { g, game: GAMES[g.game_type], players, me, partner, ...nextStep(me, partner) };
 }
 
 export async function ageConfirm(db, user) {
   await run(db, "UPDATE users SET age_confirmed = 1 WHERE id = ?", user.id);
 }
 
+// Ставка делается один раз, одним нажатием, и сразу ведёт к вопросам.
 export async function setStake(db, env, user, gameId, type, amount) {
-  const g = await setupGame(db, user, gameId);
+  const { g, me } = await activeGame(db, user, gameId);
+  if (me.stake_type) fail("bad_state", "e_stake_locked");
   const s = STAKES[type];
   if (!s) fail("bad_stake", "e_bad_stake");
   let amt = null;
@@ -161,94 +190,70 @@ export async function setStake(db, env, user, gameId, type, amount) {
     const u = await one(db, "SELECT age_confirmed FROM users WHERE id = ?", user.id);
     if (!u.age_confirmed) fail("need_age", "e_need_age");
   }
-  await db.batch([
-    stmt(db, "UPDATE players SET stake_type = ?, stake_amount = ? WHERE game_id = ? AND user_id = ?", type, amt, g.id, user.id),
-    resetConfirm(db, g.id),
-  ]);
+  await run(db, "UPDATE players SET stake_type = ?, stake_amount = ? WHERE game_id = ? AND user_id = ? AND stake_type IS NULL", type, amt, g.id, user.id);
   return { view: await view(db, env, g.id, user.id, user.lang), notify: [] };
 }
 
-// Любой из пары может отказаться от ставки «Особое желание 18+» партнёра до старта.
-export async function veto(db, env, user, gameId) {
-  const g = await setupGame(db, user, gameId);
-  const partner = partnerOf(g, user.id);
-  const p = await one(db, "SELECT stake_type FROM players WHERE game_id = ? AND user_id = ?", g.id, partner);
-  if (!p || p.stake_type !== "wish18") fail("bad_state", "e_veto_only");
-  await db.batch([
-    stmt(db, "UPDATE players SET stake_type = NULL, stake_amount = NULL WHERE game_id = ? AND user_id = ?", g.id, partner),
-    resetConfirm(db, g.id),
-  ]);
-  return {
-    view: await view(db, env, g.id, user.id, user.lang),
-    notify: [{ to: partner, game: g.id, key: "n_veto", vars: { name: user.first_name } }],
-  };
-}
+// ── Ответы ────────────────────────────────────────────────────────────────
 
-export async function confirm(db, env, user, gameId) {
-  const g = await setupGame(db, user, gameId);
-  const players = await loadPlayers(db, g.id);
-  if (!g.first_id) fail("need_first", "e_need_first");
-  if (players.length < 2 || players.some(p => !p.stake_type)) fail("need_stakes", "e_need_stakes");
-  const me = players.find(p => p.user_id === user.id);
-  if (players.some(p => STAKES[p.stake_type].adult) && !me.age_confirmed) fail("need_age", "e_need_age_game");
-  await run(db, "UPDATE players SET confirmed = 1 WHERE game_id = ? AND user_id = ?", g.id, user.id);
-  // Старт, когда согласились оба.
-  const r = await run(db, `UPDATE games SET status = 'playing', stage = 0 WHERE id = ? AND status = 'setup'
-                           AND (SELECT COUNT(*) FROM players WHERE game_id = ? AND confirmed = 1 AND stake_type IS NOT NULL) = 2`, g.id, g.id);
-  const notify = [];
-  const partner = partnerOf(g, user.id);
-  if (r.meta.changes) {
-    const firstName = players.find(p => p.user_id === g.first_id).name;
-    for (const p of players) notify.push({ to: p.user_id, game: g.id,
-      ...(p.user_id === g.first_id ? { key: "n_started_you" } : { key: "n_started_wait", vars: { name: firstName } }) });
-    notify.splice(notify.findIndex(n => n.to === user.id), 1); // себе не пишем, экран обновится сам
-  } else {
-    notify.push({ to: partner, game: g.id, key: "n_agreed", vars: { name: user.first_name } });
-  }
-  return { view: await view(db, env, g.id, user.id, user.lang), notify };
-}
-
-// ── Этапы мини-игры ────────────────────────────────────────────────────────
-
-async function myStage(db, user, gameId) {
-  const g = await loadGame(db, gameId);
-  member(g, user.id);
-  if (g.status !== "playing") fail("bad_state", "e_not_time");
-  const game = GAMES[g.game_type];
-  const st = game.stages()[g.stage];
-  if (stageOwner(g, st) !== user.id) fail("not_your_turn", "e_not_your_turn");
-  return { g, game, st };
+async function myPhase(db, user, gameId) {
+  const a = await activeGame(db, user, gameId);
+  if (a.step !== "self" && a.step !== "guess") fail("not_your_turn", a.step === "stake" ? "e_stakes_first" : "e_not_your_turn");
+  return { ...a, kind: a.step };
 }
 
 export async function answer(db, env, user, gameId, q, value) {
-  const { g, game, st } = await myStage(db, user, gameId);
-  const v = game.validate(g.pack, Number(q), value, g.id);
+  const { g, game, kind } = await myPhase(db, user, gameId);
+  const v = game.validate(g.pack, Number(q), value, optSel(g));
   if (v == null) fail("bad_answer", "e_bad_answer");
+  // Угадывание: сразу говорим, угадал ли игрок, поэтому такую догадку потом менять нельзя.
+  const check = kind === "guess" ? await guessCheck(db, g, game, user.id, Number(q), v) : null;
+  if (check) {
+    const old = await one(db, "SELECT value FROM answers WHERE game_id = ? AND user_id = ? AND kind = 'guess' AND q = ?", g.id, user.id, Number(q));
+    if (old && old.value !== v) fail("locked", "e_guess_locked");
+  }
   await run(db, `INSERT INTO answers (game_id, user_id, kind, q, value) VALUES (?, ?, ?, ?, ?)
-                 ON CONFLICT (game_id, user_id, kind, q) DO UPDATE SET value = excluded.value`, g.id, user.id, st.kind, Number(q), v);
-  return { ok: true, notify: [] };
+                 ON CONFLICT (game_id, user_id, kind, q) DO UPDATE SET value = excluded.value`, g.id, user.id, kind, Number(q), v);
+  return { view: check ? { ok: true, ...check } : { ok: true }, notify: [] };
 }
 
+// { hit, right } для догадки или null, если вопрос так не проверяется (например, «угадай число»).
+async function guessCheck(db, g, game, uid, q, value) {
+  if (!game.isHit || !g.partner_id) return null;
+  // Сразу проверяем, только если партнёр уже закончил ответы о себе.
+  const done = await one(db, "SELECT self_done FROM players WHERE game_id = ? AND user_id = ?", g.id, g.partner_id === uid ? g.creator_id : g.partner_id);
+  if (!done || !done.self_done) return null;
+  const self = await one(db, "SELECT value FROM answers WHERE game_id = ? AND user_id = ? AND kind = 'self' AND q = ?", g.id, partnerOf(g, uid), q);
+  const hit = game.isHit(g.pack, q, value, self ? self.value : null);
+  if (hit == null) return null;
+  return hit ? { hit: true } : { hit: false, right: self ? self.value : null };
+}
+
+// Закончить свою часть («о себе» или угадывание).
 export async function finishStage(db, env, user, gameId, rnd = secureRandom) {
-  const { g, game, st } = await myStage(db, user, gameId);
-  const n = await one(db, "SELECT COUNT(*) AS n FROM answers WHERE game_id = ? AND user_id = ? AND kind = ?", g.id, user.id, st.kind);
+  const { g, game, partner, kind } = await myPhase(db, user, gameId);
+  const n = await one(db, "SELECT COUNT(*) AS n FROM answers WHERE game_id = ? AND user_id = ? AND kind = ?", g.id, user.id, kind);
   if (n.n < game.questionCount(g.pack)) fail("incomplete", "e_incomplete");
-  const stages = game.stages();
-  const last = g.stage === stages.length - 1;
-  if (!last) {
-    const r = await run(db, "UPDATE games SET stage = stage + 1 WHERE id = ? AND stage = ? AND status = 'playing'", g.id, g.stage);
-    if (!r.meta.changes) fail("bad_state", "e_stage_done");
-    const next = stages[g.stage + 1];
-    const to = stageOwner(g, next);
-    return { view: await view(db, env, g.id, user.id, user.lang), notify: [{ to, game: g.id, key: next.kind === "self" ? "n_turn_self" : "n_turn_guess" }] };
-  }
+  const col = kind === "self" ? "self_done" : "guess_done";
+  const r = await run(db, `UPDATE players SET ${col} = 1 WHERE game_id = ? AND user_id = ? AND ${col} = 0`, g.id, user.id);
+  if (!r.meta.changes) fail("bad_state", "e_stage_done");
+  const notify = [];
+  const fin = await tryFinish(db, g, game, rnd);
+  if (fin) notify.push(...fin);
+  return { view: await view(db, env, g.id, user.id, user.lang), notify };
+}
+
+// Итог, когда оба выбрали ставки и прошли обе части. Возвращает уведомления или null.
+async function tryFinish(db, g, game, rnd) {
+  const ps = await loadPlayers(db, g.id);
+  if (ps.length < 2 || !ps.every(p => p.stake_type && p.self_done && p.guess_done)) return null;
   const result = await computeResult(db, g, game, rnd);
-  const r = await run(db, "UPDATE games SET status = 'finished', result = ?, finished_at = ? WHERE id = ? AND status = 'playing' AND stage = ?",
-    JSON.stringify(result), now(), g.id, g.stage);
-  if (!r.meta.changes) fail("bad_state", "e_game_done");
+  const r = await run(db, "UPDATE games SET status = 'finished', result = ?, finished_at = ? WHERE id = ? AND status = 'playing'",
+    JSON.stringify(result), now(), g.id);
+  if (!r.meta.changes) return null;
   // Имя победителя в уведомлении не называем, чтобы не испортить момент.
   const key = result.outcome === "score" ? "n_result_score" : "n_result_draw";
-  return { view: await view(db, env, g.id, user.id, user.lang), notify: [g.creator_id, g.partner_id].map(to => ({ to, game: g.id, key })) };
+  return [g.creator_id, g.partner_id].map(to => ({ to, game: g.id, key }));
 }
 
 // Итог считает только сервер и только один раз. Рулетка — тоже здесь; телефоны лишь проигрывают анимацию.
@@ -259,7 +264,7 @@ export async function computeResult(db, g, game, rnd = secureRandom) {
     for (const r of rows) if (r.user_id === uid) o[r.kind][r.q] = r.value;
     return o;
   };
-  const aId = g.first_id, bId = secondOf(g);
+  const aId = g.creator_id, bId = g.partner_id; // в рулетке: «first» — создатель игры, «second» — партнёр
   const a = pick(aId), b = pick(bId);
   const { scoreA, scoreB, details } = game.score(g.pack, a, b);
   const res = { a: aId, b: bId, scoreA, scoreB, details, outcome: "score", winner: null };
@@ -306,35 +311,47 @@ export async function view(db, env, gameId, uid, lang) {
   const me = players.find(p => p.user_id === uid);
   const pid = partnerOf(g, uid);
   const partner = players.find(p => p.user_id === pid) || null;
-  const stages = game.stages();
   const v = {
     id: g.id, type: g.game_type, title: game.info(lang).title, pack: g.pack, packTitle: game.packTitle(g.pack, lang),
     status: g.status, isCreator: g.creator_id === uid,
     me: { id: uid, name: me.name },
     partner: partner ? { id: partner.user_id, name: partner.name } : null,
     expiresAt: g.expires_at,
-    invite: g.status === "invited" && g.creator_id === uid ? { code: g.invite_code, link: inviteLink(env, g.invite_code) } : null,
-    first: g.first_id == null ? null : g.first_id === uid ? "me" : "partner",
+    invite: !g.partner_id && g.creator_id === uid && g.status === "invited" ? { code: g.invite_code, link: inviteLink(env, g.invite_code) } : null,
+    canRenew: !g.partner_id && g.creator_id === uid && ["invited", "expired"].includes(g.status),
   };
-  if (g.status === "setup" || g.status === "playing" || g.status === "finished") {
-    const both = !!(me.stake_type && partner && partner.stake_type);
-    v.stakes = {
-      me: me.stake_type ? { type: me.stake_type, amount: me.stake_amount, text: stakeText(me, lang) } : null,
-      // ставка партнёра скрыта, пока оба не выбрали
-      partner: !partner || !partner.stake_type ? null : both ? { type: partner.stake_type, amount: partner.stake_amount, text: stakeText(partner, lang) } : { hidden: true },
-    };
-    v.confirmed = { me: !!me.confirmed, partner: !!(partner && partner.confirmed) };
-    v.ageConfirmed = !!me.age_confirmed;
-  }
-  if (g.status === "playing") {
-    const st = stages[g.stage];
-    const owner = stageOwner(g, st);
-    v.stage = { index: g.stage, total: stages.length, kind: st.kind, turn: owner === uid ? "me" : "partner" };
-    v.stages = stages.map((s, i) => ({ kind: s.kind, who: stageOwner(g, s) === uid ? "me" : "partner", done: i < g.stage }));
-    if (owner === uid) {
-      v.questions = game.questions(g.pack, st.kind, partner && partner.name, g.id, lang);
-      const mine = await all(db, "SELECT q, value FROM answers WHERE game_id = ? AND user_id = ? AND kind = ?", g.id, uid, st.kind);
+  if (g.status === "cancelled") return v;
+  const both = !!(me.stake_type && partner && partner.stake_type);
+  v.stakes = {
+    me: me.stake_type ? { type: me.stake_type, amount: me.stake_amount, text: stakeText(me, lang) } : null,
+    // ставка партнёра скрыта, пока оба не выбрали
+    partner: !partner || !partner.stake_type ? null : both ? { type: partner.stake_type, amount: partner.stake_amount, text: stakeText(partner, lang) } : { hidden: true },
+  };
+  v.ageConfirmed = !!me.age_confirmed;
+  // Прогресс обоих: что уже сделано (сами ответы партнёра до конца игры не показываем).
+  const prog = p => p ? { stake: !!p.stake_type, self: !!p.self_done, guess: !!p.guess_done } : null;
+  v.progress = { me: prog(me), partner: prog(partner) };
+  if (g.status !== "finished") {
+    const ns = nextStep(me, partner);
+    v.step = ns.step;
+    if (ns.waitFor) v.waitFor = ns.waitFor;
+    if (ns.step === "self" || ns.step === "guess") {
+      v.stage = { kind: ns.step }; // для экрана мини-игры
+      v.questions = game.questions(g.pack, ns.step, partner && partner.name, optSel(g), lang);
+      const mine = await all(db, "SELECT q, value FROM answers WHERE game_id = ? AND user_id = ? AND kind = ?", g.id, uid, ns.step);
       v.answers = Object.fromEntries(mine.map(r => [r.q, r.value]));
+      // Для угадывания — какие догадки уже проверены: счётчик «угадал / не угадал» и блокировка ответа.
+      // Догадки проверяются сразу, только если партнёр уже ответил о себе.
+      v.liveCheck = ns.step === "guess" && !!game.isHit && !!(partner && partner.self_done);
+      if (v.liveCheck) {
+        const self = await all(db, "SELECT q, value FROM answers WHERE game_id = ? AND user_id = ? AND kind = 'self'", g.id, pid);
+        const right = Object.fromEntries(self.map(r => [r.q, r.value]));
+        v.checks = {};
+        for (const r of mine) {
+          const hit = game.isHit(g.pack, r.q, r.value, right[r.q] ?? null);
+          if (hit != null) v.checks[r.q] = hit ? { hit: true } : { hit: false, right: right[r.q] ?? null };
+        }
+      }
     }
   }
   if (g.status === "finished") {
@@ -352,7 +369,7 @@ export async function view(db, env, gameId, uid, lang) {
         myGuess: mineIsA ? d.aGuess : d.bGuess, partnerSelf: mineIsA ? d.bSelf : d.aSelf, myHit: mineIsA ? d.aHit : d.bHit,
         partnerGuess: mineIsA ? d.bGuess : d.aGuess, mySelf: mineIsA ? d.aSelf : d.bSelf, partnerHit: mineIsA ? d.bHit : d.aHit,
       })),
-      options: game.options(g.pack, g.id, lang),
+      options: game.options(g.pack, optSel(g), lang),
       roulette: r.roulette ? {
         angle: r.roulette.angle, landed: r.roulette.landed,
         sectors: r.roulette.sectors.map(s => ({ share: s.share, key: s.key,
@@ -372,21 +389,20 @@ export async function view(db, env, gameId, uid, lang) {
 }
 
 export async function listGames(db, uid, lang) {
-  const rows = await all(db, `SELECT g.id, g.game_type, g.status, g.stage, g.first_id, g.creator_id, g.partner_id, g.expires_at, g.created_at,
-                                     u.first_name AS partner_name, p.seen_result
+  const rows = await all(db, `SELECT g.id, g.game_type, g.status, g.creator_id, g.partner_id, g.expires_at, g.created_at,
+                                     u.first_name AS partner_name
                               FROM games g LEFT JOIN users u ON u.id = CASE WHEN g.creator_id = ? THEN g.partner_id ELSE g.creator_id END
-                              JOIN players p ON p.game_id = g.id AND p.user_id = ?
                               WHERE (g.creator_id = ? OR g.partner_id = ?) AND g.status <> 'cancelled'
-                              ORDER BY g.created_at DESC LIMIT 20`, uid, uid, uid, uid);
+                              ORDER BY g.created_at DESC LIMIT 20`, uid, uid, uid);
+  if (!rows.length) return [];
+  const ps = await all(db, `SELECT * FROM players WHERE game_id IN (${rows.map(() => "?").join(",")})`, ...rows.map(r => r.id));
   const t = now();
   return rows.map(g => {
-    let status = g.status === "invited" && g.expires_at <= t ? "expired" : g.status;
-    let myTurn = false;
-    if (status === "playing") {
-      const st = GAMES[g.game_type].stages()[g.stage];
-      myTurn = stageOwner(g, st) === uid;
-    }
-    return { id: g.id, title: GAMES[g.game_type].info(lang).title, status, partnerName: g.partner_name, myTurn,
-             newResult: status === "finished" && !g.seen_result, createdAt: g.created_at };
+    const status = g.status === "invited" && g.expires_at <= t ? "expired" : g.status;
+    const me = ps.find(p => p.game_id === g.id && p.user_id === uid);
+    const partner = ps.find(p => p.game_id === g.id && p.user_id !== uid) || null;
+    const step = status === "finished" ? null : nextStep(me, partner).step;
+    return { id: g.id, title: GAMES[g.game_type].info(lang).title, status, step, partnerName: g.partner_name, myTurn: !!step && isMyTurn(step),
+             newResult: status === "finished" && !me.seen_result, createdAt: g.created_at };
   });
 }
