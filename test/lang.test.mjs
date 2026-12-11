@@ -40,7 +40,7 @@ test("у всех языков одинаковый набор текстов (�
 test("переведены все темы и все варианты всех наборов", () => {
   const missing = [];
   for (const l of ["en", "tr", "ka"]) {
-    assert.ok(TEXTS[l].title && TEXTS[l].description && TEXTS[l].number, l);
+    assert.ok(TEXTS[l].title && TEXTS[l].description, l);
     for (const [pid, pack] of Object.entries(PACKS)) pack.questions.forEach((q, i) => {
       const tr = questionText(l, pid, q, i);
       if (!tr) return missing.push(`${l}:${pid}:${q.id}`);

@@ -16,7 +16,7 @@ for tid, title, s, g, opts in TOPICS:
     lines.append('    ] },')
 base = "\n".join(lines)
 ex = []
-for pid, ptitle, price, num, topics in PACKS_EXTRA:
+for pid, ptitle, price, topics in PACKS_EXTRA:
     ex.append(f'  // дополнительный пакет за {price} ♥')
     ex.append(f'  {pid}: {{ id: {js(pid)}, title: {js(ptitle)}, price: {price}, questions: [')
     for tid, title, s_, g, opts in topics:
@@ -27,11 +27,11 @@ for pid, ptitle, price, num, topics in PACKS_EXTRA:
             extra_img = f", img: {js('/' + img)}" if os.path.exists(f"{REPO}/public/{img}") else ""
             ex.append(f'      {{ id: {js(oid)}, label: {js(label)}, emoji: {js(emoji)}{extra_img} }},')
         ex.append('    ] },')
-    ex.append(f'  ], number: {{ text: {js(num[0])}, guess: {js(num[1])}, min: {num[2]}, max: {num[3]} }} }},')
+    ex.append('  ] },')
     ex.append('')
 extra = "\n".join(ex)
 open(f"{REPO}/src/games/know_me/packs.js", "w").write(f'''// Наборы вопросов «Узнай меня».
-// Набор = 10 тем «что выберешь» + 1 числовой вопрос (11-й, скрытый — нужен только при ничьей).
+// Набор = 10 тем «что выберешь».
 // У каждой темы пул из 6+ вариантов; в каждой игре сервер берёт из пула 4 случайных
 // (одни и те же для обоих игроков — см. pickOptions в index.js).
 // Новый набор вопросов = новые темы, а не новые варианты к старым.
@@ -45,7 +45,7 @@ export const PACKS = {{
   // базовый набор входит в покупку викторины
   base: {{ id: "base", title: "Базовый набор", price: 0, questions: [
 {base}
-  ], number: {{ text: "Сколько стран ты хочешь посетить за жизнь?", guess: "Сколько стран хочет посетить за жизнь {{name}}?", min: 0, max: 200 }} }},
+  ] }},
 
 {extra}
 }};

@@ -79,13 +79,3 @@ export const PACK_TR = {
     },
   },
 };
-
-// Запасной числовой вопрос пакетов: [о себе, «угадай» с {name}].
-export const PACK_NUMBER = {
-  pack2: { en: ["How many hours a day do you spend on your phone?", "How many hours a day does {name} spend on the phone?"],
-           tr: ["Günde kaç saatini telefonda geçiriyorsun?", "{name} günde kaç saatini telefonda geçiriyor?"],
-           ka: ["დღეში რამდენ საათს ატარებ ტელეფონში?", "დღეში რამდენ საათს ატარებს ტელეფონში {name}?"] },
-  pack3: { en: ["How many children would you like?", "How many children would {name} like?"],
-           tr: ["Kaç çocuk istersin?", "{name} kaç çocuk ister?"],
-           ka: ["რამდენი შვილი გინდა?", "რამდენი შვილი უნდა {name}-ს?"] },
-};
