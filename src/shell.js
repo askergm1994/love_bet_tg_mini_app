@@ -53,6 +53,11 @@ export async function createGame(db, env, user, { type, pack = "base" }) {
   const items = await owned(db, user.id);
   if (!items.includes(gameItem(type))) fail("need_game", "e_need_game");
   if (game.packs[pack].price > 0 && !items.includes(packItem(type, pack))) fail("need_pack", "e_need_pack");
+  // Неотправленная партия того же набора уже есть — продолжаем её, а не плодим новые.
+  const unsent = await one(db, `SELECT id FROM games WHERE creator_id = ? AND game_type = ? AND pack = ? AND status = 'invited'
+                                AND partner_id IS NULL AND invite_sent = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 1`,
+    user.id, type, pack, now());
+  if (unsent) return { view: await view(db, env, unsent.id, user.id, user.lang), notify: [] };
   const me = await one(db, "SELECT hearts FROM users WHERE id = ?", user.id);
   if (me.hearts < HEARTS.invite) fail("no_hearts", "e_invite_hearts", 400, { n: HEARTS.invite });
   const open = await one(db, "SELECT COUNT(*) AS n FROM games WHERE creator_id = ? AND status = 'invited' AND expires_at > ?", user.id, now());
@@ -139,9 +144,18 @@ export async function renewInvite(db, env, user, gameId) {
   return { view: await view(db, env, g.id, user.id, user.lang), notify: [] };
 }
 
+// Создатель отправил приглашение (или скопировал ссылку) — партия начата.
+export async function inviteSent(db, env, user, gameId) {
+  const g = await loadGame(db, gameId);
+  if (g.creator_id !== user.id) fail("forbidden", "e_cancel_creator", 403);
+  await run(db, "UPDATE games SET invite_sent = 1 WHERE id = ?", g.id);
+  return { view: await view(db, env, g.id, user.id, user.lang), notify: [] };
+}
+
 // ── Шаги игрока ───────────────────────────────────────────────────────────
 
 // Что игроку делать сейчас. me/partner — строки players (partner = null, пока партнёр не принял).
+//   send    — (только создатель) отправить приглашение: без этого партия не начата;
 //   stake   — выбрать ставку;
 //   self    — ответить о себе;
 //   guess   — угадывать ответы партнёра (если партнёр уже ответил о себе, каждая догадка проверяется сразу,
@@ -149,7 +163,8 @@ export async function renewInvite(db, env, user, gameId) {
 //   invite  — свою часть сделал, ждём, когда партнёр примет приглашение;
 //   wait    — ждём партнёра (waitFor: stake / self / guess).
 // Подтверждать ставки не нужно (решение Гасана): выбрал ставку — сразу играешь.
-export function nextStep(me, partner) {
+export function nextStep(me, partner, needInvite = false) {
+  if (needInvite && !partner) return { step: "send" };
   if (!me.stake_type) return { step: "stake" };
   if (!me.self_done) return { step: "self" };
   if (!me.guess_done) return { step: "guess" }; // угадывать можно сразу, не дожидаясь ответов партнёра
@@ -158,7 +173,9 @@ export function nextStep(me, partner) {
   if (!partner.self_done) return { step: "wait", waitFor: "self" };
   return { step: "wait", waitFor: "guess" };
 }
-const isMyTurn = step => ["stake", "self", "guess"].includes(step);
+const isMyTurn = step => ["send", "stake", "self", "guess"].includes(step);
+// Создателю нужно сначала отправить приглашение.
+const needInvite = (g, uid) => g.creator_id === uid && !g.partner_id && !g.invite_sent;
 
 // Игра, в которой игрок может действовать: своя, не завершена и не отменена (сгоревшая ссылка не мешает играть свою часть).
 async function activeGame(db, user, gameId) {
@@ -168,7 +185,7 @@ async function activeGame(db, user, gameId) {
   const players = await loadPlayers(db, g.id);
   const me = players.find(p => p.user_id === user.id);
   const partner = players.find(p => p.user_id !== user.id) || null;
-  return { g, game: GAMES[g.game_type], players, me, partner, ...nextStep(me, partner) };
+  return { g, game: GAMES[g.game_type], players, me, partner, ...nextStep(me, partner, needInvite(g, user.id)) };
 }
 
 export async function ageConfirm(db, user) {
@@ -177,7 +194,8 @@ export async function ageConfirm(db, user) {
 
 // Ставка делается один раз, одним нажатием, и сразу ведёт к вопросам.
 export async function setStake(db, env, user, gameId, type, amount) {
-  const { g, me } = await activeGame(db, user, gameId);
+  const { g, me, step } = await activeGame(db, user, gameId);
+  if (step === "send") fail("not_your_turn", "e_invite_first");
   if (me.stake_type) fail("bad_state", "e_stake_locked");
   const s = STAKES[type];
   if (!s) fail("bad_stake", "e_bad_stake");
@@ -198,7 +216,7 @@ export async function setStake(db, env, user, gameId, type, amount) {
 
 async function myPhase(db, user, gameId) {
   const a = await activeGame(db, user, gameId);
-  if (a.step !== "self" && a.step !== "guess") fail("not_your_turn", a.step === "stake" ? "e_stakes_first" : "e_not_your_turn");
+  if (a.step !== "self" && a.step !== "guess") fail("not_your_turn", a.step === "stake" ? "e_stakes_first" : a.step === "send" ? "e_invite_first" : "e_not_your_turn");
   return { ...a, kind: a.step };
 }
 
@@ -329,7 +347,7 @@ export async function view(db, env, gameId, uid, lang) {
   const prog = p => p ? { stake: !!p.stake_type, self: !!p.self_done, guess: !!p.guess_done } : null;
   v.progress = { me: prog(me), partner: prog(partner) };
   if (g.status !== "finished") {
-    const ns = nextStep(me, partner);
+    const ns = nextStep(me, partner, needInvite(g, uid));
     v.step = ns.step;
     if (ns.waitFor) v.waitFor = ns.waitFor;
     if (ns.step === "self" || ns.step === "guess") {
@@ -386,7 +404,7 @@ export async function view(db, env, gameId, uid, lang) {
 }
 
 export async function listGames(db, uid, lang) {
-  const rows = await all(db, `SELECT g.id, g.game_type, g.status, g.creator_id, g.partner_id, g.expires_at, g.created_at,
+  const rows = await all(db, `SELECT g.id, g.game_type, g.status, g.creator_id, g.partner_id, g.expires_at, g.created_at, g.invite_sent,
                                      u.first_name AS partner_name
                               FROM games g LEFT JOIN users u ON u.id = CASE WHEN g.creator_id = ? THEN g.partner_id ELSE g.creator_id END
                               WHERE (g.creator_id = ? OR g.partner_id = ?) AND g.status <> 'cancelled'
@@ -398,7 +416,7 @@ export async function listGames(db, uid, lang) {
     const status = g.status === "invited" && g.expires_at <= t ? "expired" : g.status;
     const me = ps.find(p => p.game_id === g.id && p.user_id === uid);
     const partner = ps.find(p => p.game_id === g.id && p.user_id !== uid) || null;
-    const step = status === "finished" ? null : nextStep(me, partner).step;
+    const step = status === "finished" ? null : nextStep(me, partner, needInvite(g, uid)).step;
     return { id: g.id, title: GAMES[g.game_type].info(lang).title, status, step, partnerName: g.partner_name, myTurn: !!step && isMyTurn(step),
              newResult: status === "finished" && !me.seen_result, createdAt: g.created_at };
   });
