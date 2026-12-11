@@ -105,6 +105,12 @@ export default {
     return pickOptions(question, seed, q).some(o => o.id === value) ? String(value) : null;
   },
 
+  // Угадал ли догадку: true/false; null — вопрос не проверяется сразу («угадай число» — только для ничьей).
+  isHit(packId, q, guess, partnerSelf) {
+    if (q === NUMBER_Q || !PACKS[packId].questions[q]) return null;
+    return guess != null && guess === partnerSelf;
+  },
+
   // a и b — { self: {q: value}, guess: {q: value} }. Счёт = сколько догадок совпало с ответом партнёра.
   score(packId, a, b) {
     const pack = PACKS[packId];

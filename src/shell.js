@@ -224,9 +224,24 @@ export async function answer(db, env, user, gameId, q, value) {
   const { g, game, st } = await myStage(db, user, gameId);
   const v = game.validate(g.pack, Number(q), value, g.id);
   if (v == null) fail("bad_answer", "e_bad_answer");
+  // Угадывание: сразу говорим, угадал ли игрок, поэтому такую догадку потом менять нельзя.
+  const check = st.kind === "guess" ? await guessCheck(db, g, game, user.id, Number(q), v) : null;
+  if (check) {
+    const old = await one(db, "SELECT value FROM answers WHERE game_id = ? AND user_id = ? AND kind = 'guess' AND q = ?", g.id, user.id, Number(q));
+    if (old && old.value !== v) fail("locked", "e_guess_locked");
+  }
   await run(db, `INSERT INTO answers (game_id, user_id, kind, q, value) VALUES (?, ?, ?, ?, ?)
                  ON CONFLICT (game_id, user_id, kind, q) DO UPDATE SET value = excluded.value`, g.id, user.id, st.kind, Number(q), v);
-  return { ok: true, notify: [] };
+  return { view: check ? { ok: true, ...check } : { ok: true }, notify: [] };
+}
+
+// { hit, right } для догадки или null, если вопрос так не проверяется (например, «угадай число»).
+async function guessCheck(db, g, game, uid, q, value) {
+  if (!game.isHit) return null;
+  const self = await one(db, "SELECT value FROM answers WHERE game_id = ? AND user_id = ? AND kind = 'self' AND q = ?", g.id, partnerOf(g, uid), q);
+  const hit = game.isHit(g.pack, q, value, self ? self.value : null);
+  if (hit == null) return null;
+  return hit ? { hit: true } : { hit: false, right: self ? self.value : null };
 }
 
 export async function finishStage(db, env, user, gameId, rnd = secureRandom) {
@@ -335,6 +350,16 @@ export async function view(db, env, gameId, uid, lang) {
       v.questions = game.questions(g.pack, st.kind, partner && partner.name, g.id, lang);
       const mine = await all(db, "SELECT q, value FROM answers WHERE game_id = ? AND user_id = ? AND kind = ?", g.id, uid, st.kind);
       v.answers = Object.fromEntries(mine.map(r => [r.q, r.value]));
+      // Для угадывания — какие догадки уже проверены: счётчик «угадал / не угадал» и блокировка ответа.
+      if (st.kind === "guess" && game.isHit) {
+        const self = await all(db, "SELECT q, value FROM answers WHERE game_id = ? AND user_id = ? AND kind = 'self'", g.id, pid);
+        const right = Object.fromEntries(self.map(r => [r.q, r.value]));
+        v.checks = {};
+        for (const r of mine) {
+          const hit = game.isHit(g.pack, r.q, r.value, right[r.q] ?? null);
+          if (hit != null) v.checks[r.q] = hit ? { hit: true } : { hit: false, right: right[r.q] ?? null };
+        }
+      }
     }
   }
   if (g.status === "finished") {
