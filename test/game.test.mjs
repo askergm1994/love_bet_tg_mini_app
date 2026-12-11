@@ -359,3 +359,21 @@ test("Stars: /paysupport — возврат сразу, пока сердечк�
   const led = env.DB.raw.prepare("SELECT delta FROM ledger WHERE user_id = ? AND reason = 'refund' ORDER BY id").all(TIM.id).map(r => r.delta);
   assert.deepEqual(led, [-700, -40]);
 });
+
+test("пакеты 2 и 3: покупка за 30 ♥ и игра с новыми темами", async () => {
+  const { call } = setup();
+  await call(TIM, "GET", "/me");
+  await call(TIM, "POST", "/buy", { item: "game:know_me" });
+  assert.equal((await call(TIM, "POST", "/games", { type: "know_me", pack: "pack3" })).error, "need_pack");
+  const before = (await call(TIM, "GET", "/me")).user.hearts;
+  await call(TIM, "POST", "/buy", { item: "pack:know_me:pack3" });
+  assert.equal((await call(TIM, "GET", "/me")).user.hearts, before - 30);
+  // пакет куплен: дальше мешает только нехватка ♥ на приглашение (100 − 70 − 30 = 0), а не отсутствие пакета
+  assert.equal((await call(TIM, "POST", "/games", { type: "know_me", pack: "pack3" })).error, "no_hearts");
+  const { PACKS } = await import("../src/games/know_me/packs.js");
+  for (const id of ["pack2", "pack3"]) {
+    assert.equal(PACKS[id].price, 30);
+    assert.equal(PACKS[id].questions.length, 10);
+    for (const q of PACKS[id].questions) assert.equal(new Set(q.options.map(o => o.id)).size, 10, q.id);
+  }
+});
