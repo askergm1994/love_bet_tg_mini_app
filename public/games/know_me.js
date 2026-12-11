@@ -9,35 +9,47 @@ export function playStage(root, v, ctx) {
   const hint = v.stage.kind === "self" ? "Отвечай честно — партнёр будет угадывать твои ответы. Он их не увидит до конца игры."
     : "Выбирай то, что, по-твоему, выбрал(а) партнёр.";
 
+  const total = qs.filter(q => !q.bonus).length; // в счётчике только основные вопросы: «3/10»
+
   function render() {
     if (i >= qs.length) return finishScreen();
     const q = qs[i];
-    const pct = Math.round((i / qs.length) * 100);
+    const answered = qs.filter(x => answers[x.q] != null).length;
+    const pct = Math.round((answered / qs.length) * 100);
+    const counter = q.bonus ? "Запасной вопрос" : `Вопрос ${i + 1}/${total}`;
+    // картинки показываем, только если они есть у всех 4 вариантов, иначе у всех эмодзи
+    const pics = q.type === "choice" && q.options.every(o => o.img);
     const body = q.type === "number" ? numberBody(q) : `<div class="options">${q.options.map(o => `
-        <button class="option ${answers[q.q] === o.id ? "on" : ""}" data-opt="${o.id}">
-          ${o.img ? `<img src="${ctx.esc(o.img)}" alt="">` : `<span class="emoji">${o.emoji || ""}</span>`}
-          ${ctx.esc(o.label)}</button>`).join("")}</div>`;
+        <button class="option ${pics ? "pic" : ""} ${answers[q.q] === o.id ? "on" : ""}" data-opt="${ctx.esc(o.id)}">
+          ${pics ? `<img src="${ctx.esc(o.img)}" alt="" loading="eager" decoding="async">` : `<span class="emoji">${o.emoji || ""}</span>`}
+          <span class="label">${ctx.esc(o.label)}</span></button>`).join("")}</div>`;
+    const canNext = q.type === "number" || answers[q.q] != null;
     root.innerHTML = `${ctx.header}<h1>${title}</h1>
+      <div class="qhead"><span class="counter">${counter}</span><span class="muted">осталось ${qs.length - answered}</span></div>
       <div class="progress"><i style="width:${pct}%"></i></div>
-      <p class="muted">Вопрос ${i + 1} из ${qs.length}${i === 0 ? " · " + hint : ""}</p>
-      ${q.bonus ? `<span class="bonus-tag">Запасной вопрос — понадобится только при ничьей</span>` : ""}
+      ${i === 0 ? `<p class="muted">${hint}</p>` : ""}
+      ${q.bonus ? `<span class="bonus-tag">Понадобится только при ничьей</span>` : ""}
       <div class="qtext">${ctx.esc(q.text)}</div>${body}
       <div class="nav" style="margin-top:16px">${i > 0 ? `<button class="btn secondary" id="prev">‹ Назад</button>` : ""}
-        ${q.type === "number" ? `<button class="btn" id="next">Дальше</button>` : ""}</div>`;
+        ${canNext ? `<button class="btn" id="next">Дальше ›</button>` : ""}</div>`;
     ctx.bind(root);
     root.querySelectorAll("[data-opt]").forEach(b => b.onclick = () => save(q, b.dataset.opt));
     const prev = root.querySelector("#prev");
     if (prev) prev.onclick = () => { i--; render(); };
+    const next = root.querySelector("#next");
     if (q.type === "number") {
       const num = root.querySelector("#num"), rng = root.querySelector("#rng");
       num.oninput = () => (rng.value = num.value);
       rng.oninput = () => (num.value = rng.value);
-      root.querySelector("#next").onclick = () => {
+      next.onclick = () => {
         const n = Number(num.value);
         if (num.value === "" || !Number.isInteger(n) || n < q.min || n > q.max) return ctx.toast(`Введи целое число от ${q.min} до ${q.max}`);
         save(q, n);
       };
-    }
+    } else if (next) next.onclick = () => { i++; render(); };
+    // подгружаем картинки следующего вопроса заранее
+    const nq = qs[i + 1];
+    if (nq && nq.options) nq.options.forEach(o => { if (o.img) new Image().src = o.img; });
   }
 
   function numberBody(q) {

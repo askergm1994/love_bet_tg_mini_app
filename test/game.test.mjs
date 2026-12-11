@@ -31,11 +31,14 @@ function setup() {
 }
 const TIM = { id: 101, name: "Тимур" }, ALINA = { id: 202, name: "Алина" }, OLEG = { id: 303, name: "Олег" };
 
+const slot = (q, letter) => q.options["abcd".indexOf(letter)].id;
+
 async function answerAll(call, who, gameId, pick) {
   const v = await call(who, "GET", `/games/${gameId}`);
   assert.equal(v.stage.turn, "me", `${who.name} должен ходить`);
   for (const q of v.questions) {
-    const value = q.type === "number" ? pick.number : pick.choice(q.q);
+    // в тестах выбираем вариант по позиции: «a» — первый из 4 показанных, «d» — последний
+    const value = q.type === "number" ? pick.number : slot(q, pick.choice(q.q));
     const r = await call(who, "POST", `/games/${gameId}/answer`, { q: q.q, value });
     assert.equal(r.ok, true, JSON.stringify(r));
   }
@@ -168,7 +171,7 @@ test("полная игра: 4 этапа по очереди, ответы ск
   await answerAll(call, ALINA, id, { choice: () => "b", number: 40 });
   // Тимур угадывает: 7 из 10 «b»
   const tg = await call(TIM, "GET", `/games/${id}`);
-  assert.match(tg.questions[0].text, /Что выберет Алина/);
+  assert.match(tg.questions[0].text, /выберет Алина\?/);
   await answerAll(call, TIM, id, { choice: q => (q < 7 ? "b" : "c"), number: 40 });
   // Алина угадывает: 4 из 10 «a»
   const fin = await answerAll(call, ALINA, id, { choice: q => (q < 4 ? "a" : "d"), number: 30 });
@@ -198,7 +201,7 @@ async function tieGame(call, env, rnd, numbers) {
   await answerAll(call, TIM, id, { choice: q => (q < 5 ? "b" : "c"), number: numbers.timGuess });
   const v = await call(ALINA, "GET", `/games/${id}`);
   for (const q of v.questions)
-    await call(ALINA, "POST", `/games/${id}/answer`, { q: q.q, value: q.type === "number" ? numbers.aliGuess : q.q < 5 ? "a" : "d" });
+    await call(ALINA, "POST", `/games/${id}/answer`, { q: q.q, value: q.type === "number" ? numbers.aliGuess : slot(q, q.q < 5 ? "a" : "d") });
   await shell.finishStage(env.DB, env, { id: ALINA.id, first_name: "Алина" }, id, () => rnd);
   return [await call(TIM, "GET", `/games/${id}`), await call(ALINA, "GET", `/games/${id}`)];
 }
@@ -276,4 +279,28 @@ test("подпись initData Telegram", async () => {
   assert.equal(r.status, 401);
   const r2 = await handle(new Request("https://x.test/api/me", { headers: { authorization: "tma " + data } }), env, { waitUntil() {} });
   assert.equal((await r2.json()).user.hearts, 100);
+});
+
+test("в игре 4 варианта из пула, одинаковые для обоих; ответ можно поменять", async () => {
+  const { call } = setup();
+  const id = await startGame(call);
+  const t1 = await call(TIM, "GET", `/games/${id}`);
+  const t2 = await call(TIM, "GET", `/games/${id}`);
+  const q0 = t1.questions[0];
+  assert.equal(q0.options.length, 4);
+  assert.deepEqual(q0.options, t2.questions[0].options); // повторный запрос не перемешивает
+  assert.equal(t1.questions.filter(q => !q.bonus).length, 10);
+  // вариант из пула, которого нет среди показанных, не принимается
+  const { PACKS } = await import("../src/games/know_me/packs.js");
+  const hidden = PACKS.base.questions[0].options.find(o => !q0.options.some(x => x.id === o.id));
+  assert.equal((await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: hidden.id })).error, "bad_answer");
+  // «назад» и смена ответа: сохраняется последний
+  await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: q0.options[0].id });
+  await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: q0.options[2].id });
+  assert.equal((await call(TIM, "GET", `/games/${id}`)).answers[0], q0.options[2].id);
+  await answerAll(call, TIM, id, { choice: () => "a", number: 3 });
+  await answerAll(call, ALINA, id, { choice: () => "b", number: 3 });
+  const g = await call(TIM, "GET", `/games/${id}`);
+  assert.deepEqual(g.questions.map(q => q.options), t1.questions.map(q => q.options)); // угадывающий видит те же варианты
+  assert.match(g.questions[0].text, /Какой автомобиль выберет Алина\?/);
 });

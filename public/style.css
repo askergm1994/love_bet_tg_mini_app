@@ -55,7 +55,11 @@ p { margin: 6px 0; }
 .option:active { transform: scale(.97); }
 .option.on { border-color: var(--accent); background: #fff0f4; }
 .option .emoji { font-size: 44px; display: block; }
-.option img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; }
+.option img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 12px; display: block; background: var(--line); }
+.option.pic { padding: 6px 6px 10px; }
+.option .label { display: block; margin-top: 6px; line-height: 1.2; }
+.qhead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.qhead .counter { font-weight: 700; font-size: 18px; }
 
 .progress { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 8px 0 16px; }
 .progress > i { display: block; height: 100%; background: var(--accent); transition: width .2s; }

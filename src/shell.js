@@ -221,7 +221,7 @@ async function myStage(db, user, gameId) {
 
 export async function answer(db, env, user, gameId, q, value) {
   const { g, game, st } = await myStage(db, user, gameId);
-  const v = game.validate(g.pack, Number(q), value);
+  const v = game.validate(g.pack, Number(q), value, g.id);
   if (v == null) fail("bad_answer", "Такого ответа нет.");
   await run(db, `INSERT INTO answers (game_id, user_id, kind, q, value) VALUES (?, ?, ?, ?, ?)
                  ON CONFLICT (game_id, user_id, kind, q) DO UPDATE SET value = excluded.value`, g.id, user.id, st.kind, Number(q), v);
@@ -334,7 +334,7 @@ export async function view(db, env, gameId, uid) {
     v.stage = { index: g.stage, total: stages.length, kind: st.kind, turn: owner === uid ? "me" : "partner" };
     v.stages = stages.map((s, i) => ({ kind: s.kind, who: stageOwner(g, s) === uid ? "me" : "partner", done: i < g.stage }));
     if (owner === uid) {
-      v.questions = game.questions(g.pack, st.kind, partner && partner.name);
+      v.questions = game.questions(g.pack, st.kind, partner && partner.name, g.id);
       const mine = await all(db, "SELECT q, value FROM answers WHERE game_id = ? AND user_id = ? AND kind = ?", g.id, uid, st.kind);
       v.answers = Object.fromEntries(mine.map(r => [r.q, r.value]));
     }
@@ -354,7 +354,7 @@ export async function view(db, env, gameId, uid) {
         myGuess: mineIsA ? d.aGuess : d.bGuess, partnerSelf: mineIsA ? d.bSelf : d.aSelf, myHit: mineIsA ? d.aHit : d.bHit,
         partnerGuess: mineIsA ? d.bGuess : d.aGuess, mySelf: mineIsA ? d.aSelf : d.bSelf, partnerHit: mineIsA ? d.bHit : d.aHit,
       })),
-      options: game.packs[g.pack].questions.map(q => q.options),
+      options: game.options(g.pack, g.id),
       roulette: r.roulette ? {
         angle: r.roulette.angle, landed: r.roulette.landed,
         sectors: r.roulette.sectors.map(s => ({ share: s.share, key: s.key,
