@@ -3,7 +3,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = os.environ.get('CONTENT_WORK', os.path.join(HERE, '.work'))  # скачанные исходники (не в git)
 import sys, os, json
 sys.path.insert(0, HERE)
-from content import TOPICS
+from content import TOPICS, PACKS_EXTRA
 REPO = sys.argv[1]
 meta = json.load(open(WORK + '/img/meta.json')) if os.path.exists(WORK + '/img/meta.json') else {}
 # CREDITS
@@ -21,6 +21,17 @@ for tid, title, s, g, opts in TOPICS:
         else:
             missing.append((tid, title, oid, label)); c.append(f"- `{tid}/{oid}` — {label}: картинки пока нет (показывается эмодзи {emoji})")
     c.append("")
+# Темы бывших пакетов 2 и 3 (теперь в общей викторине): картинки в public/img/know_me/<набор>/<тема>/<вариант>.webp
+for pid, ptitle, price, num, topics in PACKS_EXTRA:
+    for tid, title, s, g, opts in topics:
+        c.append(f"## {title} ({pid})")
+        for oid, label, emoji in opts:
+            key = f"{pid}/{tid}/{oid}"; m = meta.get(key)
+            if m and os.path.exists(f"{REPO}/public/img/know_me/{key}.webp"):
+                c.append(f"- `{key}.webp` — {label}: [{m['file'][5:]}]({m['page']}), автор: {m['artist'] or 'см. страницу файла'}, лицензия: [{m['lic']}]({m['licurl'] or m['page']})")
+            else:
+                c.append(f"- `{key}` — {label}: картинки пока нет (показывается эмодзи {emoji})")
+        c.append("")
 open(f"{REPO}/public/img/know_me/CREDITS.md", "w").write("\n".join(c))
 # GPT prompts
 style = ("Стиль для всех картинок одинаковый: реалистичное фото, мягкий тёплый дневной свет, объект по центру, "

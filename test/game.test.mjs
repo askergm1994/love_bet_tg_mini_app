@@ -69,10 +69,9 @@ test("сердечки: старт, покупка викторины, приг�
   await call(TIM, "POST", "/buy", { item: "game:know_me" });
   assert.equal((await call(TIM, "POST", "/buy", { item: "game:know_me" })).error, "owned");
   assert.equal((await call(TIM, "GET", "/me")).user.hearts, 30);
-  // набор 2 стоит 30 ♥ — хватает ровно
-  await call(TIM, "POST", "/buy", { item: "pack:know_me:pack2" });
-  assert.equal((await call(TIM, "GET", "/me")).user.hearts, 0);
-  assert.equal((await call(TIM, "POST", "/games", { type: "know_me" })).error, "no_hearts");
+  // пакеты вопросов отдельно не продаются: все темы уже в викторине
+  assert.notEqual((await call(TIM, "POST", "/buy", { item: "pack:know_me:pack2" })).ok, true);
+  assert.equal((await call(TIM, "GET", "/me")).user.hearts, 30);
 });
 
 test("приглашение: 10 ♥ списываются при принятии, +20 ♥ за нового игрока, третий не войдёт", async () => {
@@ -169,7 +168,7 @@ test("полная игра: создатель проходит обе част
   assert.equal(s1.liveCheck, false);
   // Тимур угадывает до того, как Алина ответила: проверки сразу нет, итог покажет
   const tg = await call(TIM, "GET", `/games/${id}`);
-  assert.match(tg.questions[0].text, /выберет/);
+  assert.match(tg.questions[0].text, /партнёр/); // догадка про партнёра, который ещё не принял
   const early = await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: slot(tg.questions[0], "c") });
   assert.equal(early.hit, undefined);
   const s2 = await answerAll(call, TIM, id, { choice: q => (q > 0 && q < 8 ? "b" : "c"), number: 40 });
@@ -318,8 +317,9 @@ test("в игре 4 варианта из пула, одинаковые для 
   assert.deepEqual(q0.options, t2.questions[0].options); // повторный запрос не перемешивает
   assert.equal(t1.questions.filter(q => !q.bonus).length, 10);
   // вариант из пула, которого нет среди показанных, не принимается
-  const { PACKS } = await import("../src/games/know_me/packs.js");
-  const hidden = PACKS.base.questions[0].options.find(o => !q0.options.some(x => x.id === o.id));
+  const { TOPICS } = await import("../src/games/know_me/index.js");
+  const topic = TOPICS.find(t => t.question.title === q0.title).question;
+  const hidden = topic.options.find(o => !q0.options.some(x => x.id === o.id));
   assert.equal((await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: hidden.id })).error, "bad_answer");
   // «назад» и смена ответа: сохраняется последний
   await call(TIM, "POST", `/games/${id}/answer`, { q: 0, value: q0.options[0].id });
@@ -329,7 +329,7 @@ test("в игре 4 варианта из пула, одинаковые для 
   await answerAll(call, ALINA, id, { choice: () => "b", number: 3 });
   const g = await call(TIM, "GET", `/games/${id}`);
   assert.deepEqual(g.questions.map(q => q.options), t1.questions.map(q => q.options)); // угадывающий видит те же варианты
-  assert.match(g.questions[0].text, /Какой автомобиль выберет Алина\?/);
+  assert.match(g.questions[0].text, /Алина\?$/); // вопрос про партнёра, с её именем
 });
 
 test("Stars: /paysupport — возврат сразу, пока сердечки не потрачены; иначе заявка владельцу", async () => {
@@ -387,22 +387,32 @@ test("Stars: /paysupport — возврат сразу, пока сердечк�
   assert.deepEqual(led, [-700, -40]);
 });
 
-test("пакеты 2 и 3: покупка за 30 ♥ и игра с новыми темами", async () => {
-  const { call } = setup();
-  await call(TIM, "GET", "/me");
-  await call(TIM, "POST", "/buy", { item: "game:know_me" });
-  assert.equal((await call(TIM, "POST", "/games", { type: "know_me", pack: "pack3" })).error, "need_pack");
-  const before = (await call(TIM, "GET", "/me")).user.hearts;
-  await call(TIM, "POST", "/buy", { item: "pack:know_me:pack3" });
-  assert.equal((await call(TIM, "GET", "/me")).user.hearts, before - 30);
-  // пакет куплен: дальше мешает только нехватка ♥ на приглашение (100 − 70 − 30 = 0), а не отсутствие пакета
-  assert.equal((await call(TIM, "POST", "/games", { type: "know_me", pack: "pack3" })).error, "no_hearts");
+test("все 30 тем в одной викторине: в игре 10 случайных, первая не повторяется, пакеты не продаются", async () => {
   const { PACKS } = await import("../src/games/know_me/packs.js");
-  for (const id of ["pack2", "pack3"]) {
-    assert.equal(PACKS[id].price, 30);
+  const { TOPICS, planOptions } = await import("../src/games/know_me/index.js");
+  assert.equal(TOPICS.length, 30);
+  for (const id of ["base", "pack2", "pack3"]) {
     assert.equal(PACKS[id].questions.length, 10);
     for (const q of PACKS[id].questions) assert.equal(new Set(q.options.map(o => o.id)).size, 10, q.id);
   }
+  // 30 игр подряд: первая тема ни разу не повторяется, в каждой игре 10 разных тем, встречаются темы всех наборов
+  const hist = [], firsts = new Set(), used = new Set();
+  for (let i = 0; i < 30; i++) {
+    const p = planOptions("base", `g${i}`, hist.slice(0, 30));
+    assert.equal(new Set(p.t).size, 10);
+    assert.ok(!firsts.has(p.t[0]), `первая тема ${p.t[0]} повторилась в игре ${i}`);
+    firsts.add(p.t[0]); p.t.forEach(k => used.add(k.split(":")[0]));
+    hist.unshift(p);
+  }
+  assert.deepEqual([...used].sort(), ["base", "pack2", "pack3"]);
+  // через API: в игре 10 вопросов + число, пакет купить нельзя
+  const { call } = setup();
+  await call(TIM, "GET", "/me");
+  await call(TIM, "POST", "/buy", { item: "game:know_me" });
+  assert.notEqual((await call(TIM, "POST", "/buy", { item: "pack:know_me:pack3" })).ok, true);
+  assert.equal((await call(TIM, "POST", "/games", { type: "know_me", pack: "pack3" })).error, "bad_pack");
+  const me = await call(TIM, "GET", "/me");
+  assert.deepEqual(me.catalog[0].packs.map(p => p.id), ["base"]);
 });
 
 test("если фото есть хотя бы у 4 вариантов, в игре показываются только варианты с фото", async () => {
@@ -419,12 +429,18 @@ test("новая игра той же пары: другие варианты о
   // две игры подряд по плану: во втором плане в каждом вопросе только новые варианты (в пуле 10, показываем 4)
   const p1 = planOptions("base", "g1", []);
   const p2 = planOptions("base", "g2", [p1]);
-  const { PACKS } = await import("../src/games/know_me/packs.js");
-  PACKS.base.questions.forEach((q, i) => {
+  const { TOPICS } = await import("../src/games/know_me/index.js");
+  let common = 0;
+  p2.t.forEach((key, i) => {
+    const j = p1.t.indexOf(key);
+    if (j < 0) return;
+    common++;
+    const q = TOPICS.find(t => t.key === key).question;
     const pool = q.options.filter(o => o.img).length >= 4 ? q.options.filter(o => o.img).length : q.options.length;
-    const overlap = p2[i].filter(id => p1[i].includes(id)).length;
-    assert.equal(overlap, Math.max(0, 8 - pool), q.id);
+    const overlap = p2.o[i].filter(id => p1.o[j].includes(id)).length;
+    assert.equal(overlap, Math.max(0, 8 - pool), key);
   });
+  assert.ok(common > 0);
   // через API: план сохраняется при принятии приглашения, партнёры видят одно и то же
   const { call } = setup();
   const id = await startGame(call);

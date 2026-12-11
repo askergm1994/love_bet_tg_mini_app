@@ -62,7 +62,7 @@ export async function createGame(db, env, user, { type, pack = "base" }) {
   // создатель ещё не видел в своих прошлых играх этого набора. Партнёр получает те же варианты.
   const past = await all(db, `SELECT g.options FROM games g JOIN players p ON p.game_id = g.id AND p.user_id = ?
                               WHERE g.game_type = ? AND g.pack = ? AND g.options IS NOT NULL
-                              ORDER BY g.created_at DESC LIMIT 20`, user.id, type, pack);
+                              ORDER BY g.created_at DESC LIMIT 30`, user.id, type, pack);
   const plan = game.planOptions ? JSON.stringify(game.planOptions(pack, id, past.map(x => JSON.parse(x.options)))) : null;
   await db.batch([
     stmt(db, `INSERT INTO games (id, game_type, pack, creator_id, invite_code, status, created_at, expires_at, options)
@@ -266,7 +266,7 @@ export async function computeResult(db, g, game, rnd = secureRandom) {
   };
   const aId = g.creator_id, bId = g.partner_id; // в рулетке: «first» — создатель игры, «second» — партнёр
   const a = pick(aId), b = pick(bId);
-  const { scoreA, scoreB, details } = game.score(g.pack, a, b);
+  const { scoreA, scoreB, details } = game.score(g.pack, a, b, optSel(g));
   const res = { a: aId, b: bId, scoreA, scoreB, details, outcome: "score", winner: null };
   if (scoreA !== scoreB) { res.winner = scoreA > scoreB ? aId : bId; return res; }
   // Равный счёт → рулетка 45/45/10.
@@ -276,7 +276,7 @@ export async function computeResult(db, g, game, rnd = secureRandom) {
   // Угол стрелки на колесе (0–360°): сектора идут подряд в порядке ROULETTE, так анимация совпадает с исходом.
   res.roulette = { sectors: ROULETTE, landed, angle: Math.round(u * 360 * 100) / 100 };
   if (landed !== "draw") { res.outcome = "roulette"; res.winner = landed === "first" ? aId : bId; return res; }
-  const tb = game.tiebreak(g.pack, a, b);
+  const tb = game.tiebreak(g.pack, a, b, optSel(g));
   res.tiebreak = tb;
   if (tb.winner) { res.outcome = "tiebreak"; res.winner = tb.winner === "a" ? aId : bId; }
   else res.outcome = "love"; // «Победила любовь»: каждый выполняет свою ставку для партнёра
@@ -365,7 +365,7 @@ export async function view(db, env, gameId, uid, lang) {
       total: r.details.length,
       // разбор: моя догадка против ответа партнёра и наоборот
       details: r.details.map((d, i) => ({
-        text: game.questionTitle(g.pack, d.q ?? i, lang) || d.text,
+        text: game.questionTitle(g.pack, d.q ?? i, lang, optSel(g)) || d.text,
         myGuess: mineIsA ? d.aGuess : d.bGuess, partnerSelf: mineIsA ? d.bSelf : d.aSelf, myHit: mineIsA ? d.aHit : d.bHit,
         partnerGuess: mineIsA ? d.bGuess : d.aGuess, mySelf: mineIsA ? d.aSelf : d.bSelf, partnerHit: mineIsA ? d.bHit : d.aHit,
       })),
@@ -377,7 +377,7 @@ export async function view(db, env, gameId, uid, lang) {
           who: s.key === "draw" ? null : (s.key === "first" ? r.a : r.b) === uid ? "me" : "partner" })),
       } : null,
       tiebreak: r.tiebreak ? {
-        text: game.numberText(g.pack, lang) || r.tiebreak.text,
+        text: game.numberText(g.pack, lang, optSel(g)) || r.tiebreak.text,
         myGuess: mineIsA ? r.tiebreak.aGuess : r.tiebreak.bGuess, partnerSelf: mineIsA ? r.tiebreak.bSelf : r.tiebreak.aSelf,
         partnerGuess: mineIsA ? r.tiebreak.bGuess : r.tiebreak.aGuess, mySelf: mineIsA ? r.tiebreak.aSelf : r.tiebreak.bSelf,
         myDist: mineIsA ? r.tiebreak.aDist : r.tiebreak.bDist, partnerDist: mineIsA ? r.tiebreak.bDist : r.tiebreak.aDist,
