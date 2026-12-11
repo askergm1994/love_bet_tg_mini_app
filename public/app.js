@@ -180,7 +180,8 @@ async function newGame(type) {
   ROUTE = `new:${type}`;
   await loadMe();
   const c = ME.catalog.find(x => x.id === type);
-  const create = async pack => { try { const g = await act("POST", "/games", { type, pack }); gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); else home(); } };
+  // Новая партия регистрируется сразу и сразу открывается отправка приглашения в Telegram; играть можно не дожидаясь.
+  const create = async pack => { try { const g = await act("POST", "/games", { type, pack }); if (g.invite) openShare(g); gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); else home(); } };
   // один набор — сразу в игру, без лишнего экрана
   const ownedPacks = c.packs.filter(p => p.owned);
   if (ownedPacks.length === 1 && !newGame.choose) return create(ownedPacks[0].id);
@@ -250,12 +251,13 @@ function shareCard(v, intro) {
       <button class="btn secondary" id="copy">${t("copy")}</button>
       <p class="muted center">${t("link_left", { h: left, n: ME.invitePrice })}</p></div>`;
 }
+function openShare(v) {
+  const url = `https://t.me/share/url?url=${encodeURIComponent(v.invite.link)}&text=${encodeURIComponent(t("share_text"))}`;
+  tg && tg.openTelegramLink ? tg.openTelegramLink(url) : window.open(url, "_blank");
+}
 function bindShare(v) {
   const sh = document.getElementById("share");
-  if (sh) sh.onclick = () => {
-    const url = `https://t.me/share/url?url=${encodeURIComponent(v.invite.link)}&text=${encodeURIComponent(t("share_text"))}`;
-    tg && tg.openTelegramLink ? tg.openTelegramLink(url) : window.open(url, "_blank");
-  };
+  if (sh) sh.onclick = () => openShare(v);
   const cp = document.getElementById("copy");
   if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(v.invite.link); toast(t("copied")); } catch (e) { toast(t("copy_fail")); } };
   const rn = document.getElementById("renew");
@@ -307,8 +309,10 @@ function stakeView(v) {
   $app.innerHTML = `${top("home")}<h1 class="center">${t("stake_pick")}</h1>
     <p class="muted center">${t("stake_hint")}</p>
     <div class="stakes">${Object.entries(S).map(([k, s]) => `<button class="stake" data-stake="${k}">
-      <span class="icon">${STAKE_ICON[k] || "💘"}</span><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></button>`).join("")}</div>`;
+      <span class="icon">${STAKE_ICON[k] || "💘"}</span><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></button>`).join("")}</div>
+    ${v.invite ? `<button class="btn ghost" id="share">${t("share_again")}</button>` : ""}`;
   bind();
+  bindShare(v);
   const go = async (type, amount) => { haptic("ok"); gameScreen(v.id, await act("POST", `/games/${v.id}/stake`, { type, amount })); };
   $app.querySelectorAll("[data-stake]").forEach(b => b.onclick = () => {
     const type = b.dataset.stake;
