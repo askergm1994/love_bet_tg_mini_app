@@ -339,6 +339,11 @@ function wheelView(v) {
 async function start() {
   if (tg) {
     tg.ready(); tg.expand();
+    // Полноэкранный режим (Bot API 8.0+) на телефонах; на компьютере Telegram открыл бы на весь монитор.
+    const mobile = ["ios", "android", "android_x"].includes(tg.platform);
+    if (mobile && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0") && tg.requestFullscreen) { try { tg.requestFullscreen(); } catch (e) {} }
+    // Свайп вниз не закрывает игру случайно (Bot API 7.7+); закрыть можно кнопкой или свайпом по шапке.
+    if (tg.isVersionAtLeast && tg.isVersionAtLeast("7.7") && tg.disableVerticalSwipes) { try { tg.disableVerticalSwipes(); } catch (e) {} }
     try { tg.setHeaderColor("#fff5f7"); tg.setBackgroundColor("#fff5f7"); } catch (e) {}
     // Чтобы бот мог писать «твоя очередь», если игрок пришёл по ссылке, а не через /start.
     if (tg.requestWriteAccess && !localStorage.getItem("wa")) { try { tg.requestWriteAccess(() => localStorage.setItem("wa", "1")); } catch (e) {} }
