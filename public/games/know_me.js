@@ -44,7 +44,7 @@ export function playStage(root, v, ctx) {
       ${q.bonus ? `<span class="bonus-tag">${t("tie_only")}</span>` : ""}
       <div class="qtext">${ctx.esc(q.text)}</div>${body}
       <div class="nav" style="margin-top:16px">${i > 0 ? `<button class="btn secondary" id="prev">${t("back")}</button>` : ""}
-        ${canNext ? `<button class="btn" id="next">${t("next")}</button>` : ""}</div>`;
+        ${canNext ? `<button class="btn big" id="next">${t("next")}</button>` : ""}</div>`;
     ctx.bind(root);
     root.querySelectorAll("[data-opt]").forEach(b => b.onclick = () => { if (!ck && !busy) save(q, b.dataset.opt); });
     const prev = root.querySelector("#prev");
@@ -96,17 +96,17 @@ export function playStage(root, v, ctx) {
     render();
   }
 
-  function finishScreen() {
-    root.innerHTML = `${ctx.header}<h1>${t("done")}</h1>
-      <div class="card center"><div style="font-size:48px">💌</div><p>${t("saved_send")}</p></div>
-      <button class="btn" id="finish">${t("send")}</button>
-      <button class="btn secondary" id="prev">${t("check")}</button>`;
-    ctx.bind(root);
-    root.querySelector("#prev").onclick = () => { i = 0; render(); };
-    root.querySelector("#finish").onclick = async e => {
-      e.target.disabled = true;
-      try { ctx.done(await ctx.api("POST", "/finish-stage")); } catch (err) { e.target.disabled = false; }
-    };
+  // Последний ответ — и часть сразу отправляется: без лишнего экрана «Отправить».
+  async function finishScreen() {
+    root.innerHTML = `${ctx.header}<div class="card hero level"><div class="big">💌</div><h1>${t("sending")}</h1></div>`;
+    try { ctx.done(await ctx.api("POST", "/finish-stage")); }
+    catch (err) {
+      root.innerHTML = `${ctx.header}<div class="card center"><p>${t("send_retry")}</p></div>
+        <button class="btn big" id="finish">${t("send")}</button><button class="btn secondary" id="prev">${t("check")}</button>`;
+      ctx.bind(root);
+      root.querySelector("#prev").onclick = () => { i = 0; render(); };
+      root.querySelector("#finish").onclick = () => finishScreen();
+    }
   }
 
   render();

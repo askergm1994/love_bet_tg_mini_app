@@ -77,8 +77,6 @@ async function api(req, env, ctx, url, state) {
       switch (action) {
         case "renew": return send(await shell.renewInvite(db, env, user, id));
         case "stake": return send(await shell.setStake(db, env, user, id, String(body.type || ""), body.amount));
-        case "veto": return send(await shell.veto(db, env, user, id));
-        case "confirm": return send(await shell.confirm(db, env, user, id));
         case "answer": return send(await shell.answer(db, env, user, id, body.q, body.value));
         case "finish-stage": return send(await shell.finishStage(db, env, user, id));
         case "seen": return send(await shell.markSeen(db, env, user, id));

@@ -134,26 +134,22 @@ export async function renewInvite(db, env, user, gameId) {
 
 // Что игроку делать сейчас. me/partner — строки players (partner = null, пока партнёр не принял).
 //   stake   — выбрать ставку;
-//   confirm — партнёр поставил «Особое желание 18+»: согласиться или попросить другую
-//             (обычные ставки согласия не требуют, чтобы никого не ждать);
 //   self    — ответить о себе;
 //   guess   — угадывать ответы партнёра (если партнёр уже ответил о себе, каждая догадка проверяется сразу,
 //             иначе — что угадал, видно в итоге);
 //   invite  — свою часть сделал, ждём, когда партнёр примет приглашение;
-//   wait    — ждём партнёра (waitFor: stake / confirm / self / guess).
-export const needsConfirm = (me, partner) => !!(partner && partner.stake_type && STAKES[partner.stake_type].adult);
+//   wait    — ждём партнёра (waitFor: stake / self / guess).
+// Подтверждать ставки не нужно (решение Гасана): выбрал ставку — сразу играешь.
 export function nextStep(me, partner) {
   if (!me.stake_type) return { step: "stake" };
-  if (needsConfirm(me, partner) && !me.confirmed) return { step: "confirm" };
   if (!me.self_done) return { step: "self" };
   if (!me.guess_done) return { step: "guess" }; // угадывать можно сразу, не дожидаясь ответов партнёра
   if (!partner) return { step: "invite" };
   if (!partner.stake_type) return { step: "wait", waitFor: "stake" };
   if (!partner.self_done) return { step: "wait", waitFor: "self" };
-  if (!partner.guess_done) return { step: "wait", waitFor: "guess" };
-  return { step: "wait", waitFor: "confirm" }; // партнёр ещё не согласился с моей ставкой 18+
+  return { step: "wait", waitFor: "guess" };
 }
-const isMyTurn = step => ["stake", "confirm", "self", "guess"].includes(step);
+const isMyTurn = step => ["stake", "self", "guess"].includes(step);
 
 // Игра, в которой игрок может действовать: своя, не завершена и не отменена (сгоревшая ссылка не мешает играть свою часть).
 async function activeGame(db, user, gameId) {
@@ -170,10 +166,10 @@ export async function ageConfirm(db, user) {
   await run(db, "UPDATE users SET age_confirmed = 1 WHERE id = ?", user.id);
 }
 
-// Своя ставка меняется, пока ты не согласился со ставками. Смена сбрасывает согласие партнёра.
+// Ставка делается один раз, одним нажатием, и сразу ведёт к вопросам.
 export async function setStake(db, env, user, gameId, type, amount) {
-  const { g, me, partner } = await activeGame(db, user, gameId);
-  if (me.confirmed) fail("bad_state", "e_stake_locked");
+  const { g, me } = await activeGame(db, user, gameId);
+  if (me.stake_type) fail("bad_state", "e_stake_locked");
   const s = STAKES[type];
   if (!s) fail("bad_stake", "e_bad_stake");
   let amt = null;
@@ -185,46 +181,15 @@ export async function setStake(db, env, user, gameId, type, amount) {
     const u = await one(db, "SELECT age_confirmed FROM users WHERE id = ?", user.id);
     if (!u.age_confirmed) fail("need_age", "e_need_age");
   }
-  await db.batch([
-    stmt(db, "UPDATE players SET stake_type = ?, stake_amount = ? WHERE game_id = ? AND user_id = ?", type, amt, g.id, user.id),
-    stmt(db, "UPDATE players SET confirmed = 0 WHERE game_id = ? AND user_id <> ?", g.id, user.id),
-  ]);
-  const notify = [];
-  // Ставку 18+ партнёр должен одобрить: пишем ему, если его ставка уже есть (иначе увидит при выборе своей).
-  if (s.adult && partner && partner.stake_type) notify.push({ to: partner.user_id, game: g.id, key: "n_partner_stake", vars: { name: user.first_name } });
-  return { view: await view(db, env, g.id, user.id, user.lang), notify };
-}
-
-// Отказаться от ставки «Особое желание 18+» партнёра, пока сам не согласился со ставками.
-export async function veto(db, env, user, gameId) {
-  const { g, me, partner } = await activeGame(db, user, gameId);
-  if (!partner || partner.stake_type !== "wish18") fail("bad_state", "e_veto_only");
-  if (me.confirmed) fail("bad_state", "e_stake_locked");
-  await run(db, "UPDATE players SET stake_type = NULL, stake_amount = NULL, confirmed = 0 WHERE game_id = ? AND user_id = ?", g.id, partner.user_id);
-  return {
-    view: await view(db, env, g.id, user.id, user.lang),
-    notify: [{ to: partner.user_id, game: g.id, key: "n_veto", vars: { name: user.first_name } }],
-  };
-}
-
-// Согласиться со ставками: обе ставки выбраны и видны.
-export async function confirm(db, env, user, gameId, rnd = secureRandom) {
-  const { g, game, me, partner } = await activeGame(db, user, gameId);
-  if (!partner || !me.stake_type || !partner.stake_type) fail("need_stakes", "e_need_stakes");
-  if ([me, partner].some(p => STAKES[p.stake_type].adult) && !me.age_confirmed) fail("need_age", "e_need_age_game");
-  await run(db, "UPDATE players SET confirmed = 1 WHERE game_id = ? AND user_id = ?", g.id, user.id);
-  const notify = [];
-  // Партнёр ждал только моего согласия — для него это не новость, итог придёт сам.
-  const fin = await tryFinish(db, g, game, rnd);
-  if (fin) notify.push(...fin);
-  return { view: await view(db, env, g.id, user.id, user.lang), notify };
+  await run(db, "UPDATE players SET stake_type = ?, stake_amount = ? WHERE game_id = ? AND user_id = ? AND stake_type IS NULL", type, amt, g.id, user.id);
+  return { view: await view(db, env, g.id, user.id, user.lang), notify: [] };
 }
 
 // ── Ответы ────────────────────────────────────────────────────────────────
 
 async function myPhase(db, user, gameId) {
   const a = await activeGame(db, user, gameId);
-  if (a.step !== "self" && a.step !== "guess") fail("not_your_turn", a.step === "stake" || a.step === "confirm" ? "e_stakes_first" : "e_not_your_turn");
+  if (a.step !== "self" && a.step !== "guess") fail("not_your_turn", a.step === "stake" ? "e_stakes_first" : "e_not_your_turn");
   return { ...a, kind: a.step };
 }
 
@@ -269,12 +234,10 @@ export async function finishStage(db, env, user, gameId, rnd = secureRandom) {
   return { view: await view(db, env, g.id, user.id, user.lang), notify };
 }
 
-// Итог, когда оба выбрали ставки, согласились и прошли обе части. Возвращает уведомления или null.
+// Итог, когда оба выбрали ставки и прошли обе части. Возвращает уведомления или null.
 async function tryFinish(db, g, game, rnd) {
   const ps = await loadPlayers(db, g.id);
-  if (ps.length < 2) return null;
-  const ready = (p, other) => p.stake_type && p.self_done && p.guess_done && (p.confirmed || !needsConfirm(p, other));
-  if (!ready(ps[0], ps[1]) || !ready(ps[1], ps[0])) return null;
+  if (ps.length < 2 || !ps.every(p => p.stake_type && p.self_done && p.guess_done)) return null;
   const result = await computeResult(db, g, game, rnd);
   const r = await run(db, "UPDATE games SET status = 'finished', result = ?, finished_at = ? WHERE id = ? AND status = 'playing'",
     JSON.stringify(result), now(), g.id);
@@ -355,10 +318,9 @@ export async function view(db, env, gameId, uid, lang) {
     // ставка партнёра скрыта, пока оба не выбрали
     partner: !partner || !partner.stake_type ? null : both ? { type: partner.stake_type, amount: partner.stake_amount, text: stakeText(partner, lang) } : { hidden: true },
   };
-  v.confirmed = { me: !!me.confirmed, partner: !!(partner && partner.confirmed) };
   v.ageConfirmed = !!me.age_confirmed;
   // Прогресс обоих: что уже сделано (сами ответы партнёра до конца игры не показываем).
-  const prog = p => p ? { stake: !!p.stake_type, confirmed: !!p.confirmed, self: !!p.self_done, guess: !!p.guess_done } : null;
+  const prog = p => p ? { stake: !!p.stake_type, self: !!p.self_done, guess: !!p.guess_done } : null;
   v.progress = { me: prog(me), partner: prog(partner) };
   if (g.status !== "finished") {
     const ns = nextStep(me, partner);

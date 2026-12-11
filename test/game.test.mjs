@@ -45,7 +45,7 @@ async function answerAll(call, who, gameId, pick) {
   return call(who, "POST", `/games/${gameId}/finish-stage`);
 }
 
-// Пара: Тимур создал игру и поставил, Алина приняла, поставила, оба согласились. Возвращает id игры.
+// Пара: Тимур создал игру и поставил, Алина приняла и поставила. Возвращает id игры.
 async function startGame(call, { aliStake = { type: "dinner" } } = {}) {
   await call(TIM, "GET", "/me");
   assert.equal((await call(TIM, "POST", "/buy", { item: "game:know_me" })).item, "game:know_me");
@@ -54,10 +54,9 @@ async function startGame(call, { aliStake = { type: "dinner" } } = {}) {
   await call(ALINA, "GET", "/me", null, `inv_${g.invite.code}`);
   const acc = await call(ALINA, "POST", `/invite/${g.invite.code}/accept`);
   assert.equal(acc.http, 200, JSON.stringify(acc));
-  await call(ALINA, "POST", `/games/${g.id}/stake`, aliStake);
-  await call(ALINA, "POST", `/games/${g.id}/confirm`);
-  const v = await call(TIM, "POST", `/games/${g.id}/confirm`);
-  assert.equal(v.step, "self");
+  const a = await call(ALINA, "POST", `/games/${g.id}/stake`, aliStake);
+  assert.equal(a.step, "self", "после ставки — сразу вопросы, подтверждать ничего не нужно");
+  assert.equal((await call(TIM, "GET", `/games/${g.id}`)).step, "self");
   return g.id;
 }
 
@@ -132,7 +131,7 @@ test("если у пригласившего кончились сердечки
   assert.equal((await call(TIM, "GET", "/me")).user.hearts, 5);
 });
 
-test("ставки: скрыты до выбора обоими, 18+ требует подтверждения, от 18+ можно отказаться", async () => {
+test("ставки: одно нажатие, без подтверждения; скрыты до выбора обоими; 18+ спрашивает возраст у того, кто ставит", async () => {
   const { call } = setup();
   await call(TIM, "GET", "/me");
   await call(TIM, "POST", "/buy", { item: "game:know_me" });
@@ -143,32 +142,16 @@ test("ставки: скрыты до выбора обоими, 18+ требу�
   await call(TIM, "POST", "/age-confirm");
   const t0 = await call(TIM, "POST", `/games/${g.id}/stake`, { type: "wish18" });
   assert.equal(t0.step, "self", "после ставки — сразу вопросы, партнёр не нужен");
+  assert.equal((await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" })).error, "bad_state", "ставка делается один раз");
   await call(ALINA, "POST", `/invite/${g.invite.code}/accept`);
   let a = await call(ALINA, "GET", `/games/${g.id}`);
   assert.equal(a.step, "stake");
   assert.deepEqual(a.stakes.partner, { hidden: true });
   assert.equal((await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "money", amount: 150 })).error, "bad_amount");
   a = await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "money", amount: 500 });
-  assert.equal(a.step, "confirm");
+  assert.equal(a.step, "self");
   assert.equal(a.stakes.partner.type, "wish18");
-  assert.equal((await call(TIM, "GET", `/games/${g.id}`)).step, "self", "обычная ставка партнёра не требует согласия");
-  // в игре ставка 18+ — Алина тоже подтверждает возраст
-  assert.equal((await call(ALINA, "POST", `/games/${g.id}/confirm`)).error, "need_age");
-  // Алина отказывается от ставки 18+ — Тимуру надо выбрать другую
-  await call(ALINA, "POST", `/games/${g.id}/veto`);
-  assert.equal((await call(TIM, "GET", `/games/${g.id}`)).stakes.me, null);
-  assert.equal((await call(TIM, "GET", `/games/${g.id}`)).step, "stake");
-  assert.equal((await call(ALINA, "POST", `/games/${g.id}/confirm`)).error, "need_stakes");
-  await call(TIM, "POST", `/games/${g.id}/stake`, { type: "chore" });
-  await call(TIM, "POST", `/games/${g.id}/confirm`);
-  // смена ставки партнёром сбрасывает моё согласие
-  await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "dinner" });
-  assert.equal((await call(TIM, "GET", `/games/${g.id}`)).confirmed.me, false);
-  await call(TIM, "POST", `/games/${g.id}/confirm`);
-  const v = await call(ALINA, "POST", `/games/${g.id}/confirm`);
-  assert.equal(v.step, "self");
-  // после согласия своя ставка не меняется
-  assert.equal((await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "chore" })).error, "bad_state");
+  assert.equal((await call(ALINA, "POST", `/games/${g.id}/confirm`)).http, 404, "подтверждения ставок больше нет");
 });
 
 test("полная игра: создатель проходит обе части сразу, партнёр — когда примет; итог, когда закончили оба", async () => {
@@ -192,13 +175,12 @@ test("полная игра: создатель проходит обе част
   const s2 = await answerAll(call, TIM, id, { choice: q => (q > 0 && q < 8 ? "b" : "c"), number: 40 });
   assert.equal(s2.step, "invite", "своя часть готова — ждём партнёра");
   assert.ok(s2.invite.link);
-  assert.deepEqual(s2.progress.me, { stake: true, confirmed: false, self: true, guess: true });
+  assert.deepEqual(s2.progress.me, { stake: true, self: true, guess: true });
   // Алина принимает, ставит, соглашается
   await call(ALINA, "POST", `/invite/${g.invite.code}/accept`);
   assert.equal((await call(TIM, "GET", `/games/${id}`)).step, "wait");
   assert.equal((await call(ALINA, "POST", `/games/${id}/answer`, { q: 0, value: "a" })).error, "not_your_turn");
   await call(ALINA, "POST", `/games/${id}/stake`, { type: "dinner" });
-  await call(ALINA, "POST", `/games/${id}/confirm`);
   // Алина о себе: «b», 40
   await answerAll(call, ALINA, id, { choice: () => "b", number: 40 });
   // Алина угадывает: ответы Тимура уже есть — каждая догадка проверяется сразу
@@ -213,7 +195,7 @@ test("полная игра: создатель проходит обе част
   // «угадай число» не проверяется сразу
   assert.equal((await call(ALINA, "POST", `/games/${id}/answer`, { q: 10, value: 30 })).hit, undefined);
   const af = await answerAll(call, ALINA, id, { choice: q => (q === 0 ? "c" : q < 4 ? "a" : "d"), number: 30 });
-  // обычные ставки согласия не требуют: итог сразу, как только оба прошли обе части
+  // итог сразу, как только оба прошли обе части
   assert.equal(af.status, "finished");
   const fin = await call(TIM, "GET", `/games/${id}`);
   assert.equal(fin.stakes.partner.text, "Ужин");
@@ -236,29 +218,6 @@ test("полная игра: создатель проходит обе част
   const last = sent.filter(s => /Результат готов/.test(s.body.text || ""));
   assert.equal(last.length >= 2, true);
   assert.ok(last.every(s => !/Тимур|Алина/.test(s.body.text)));
-});
-
-test("ставка 18+: итог ждёт согласия партнёра, обычные ставки — нет", async () => {
-  const { call } = setup();
-  await call(TIM, "GET", "/me");
-  await call(TIM, "POST", "/buy", { item: "game:know_me" });
-  const g = await call(TIM, "POST", "/games", { type: "know_me" });
-  await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" });
-  await answerAll(call, TIM, g.id, { choice: () => "a", number: 1 });
-  await answerAll(call, TIM, g.id, { choice: () => "b", number: 1 });
-  await call(ALINA, "POST", `/invite/${g.invite.code}/accept`);
-  await call(ALINA, "POST", "/age-confirm");
-  sent.length = 0;
-  await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "wish18" });
-  assert.ok(sent.some(x => x.body.chat_id === TIM.id && /сделал\(а\) ставку/.test(x.body.text)), "Тимуру: одобри ставку 18+");
-  assert.equal((await call(ALINA, "GET", `/games/${g.id}`)).step, "self");
-  assert.equal((await call(TIM, "GET", `/games/${g.id}`)).step, "confirm");
-  await answerAll(call, ALINA, g.id, { choice: () => "a", number: 1 });
-  const af = await answerAll(call, ALINA, g.id, { choice: () => "a", number: 1 });
-  assert.equal(af.step, "wait");
-  assert.equal(af.waitFor, "confirm");
-  await call(TIM, "POST", "/age-confirm");
-  assert.equal((await call(TIM, "POST", `/games/${g.id}/confirm`)).status, "finished");
 });
 
 // Ничья по счёту: доводим игру до последнего этапа и завершаем его с заданным случайным числом.

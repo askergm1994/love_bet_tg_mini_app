@@ -118,12 +118,18 @@ async function home() {
       <div class="muted">${g.partnerName ? t("with_name", { name: esc(g.partnerName) }) : t("invite_sent")}</div></div>
       <span class="badge ${cls}">${txt}</span></div>`;
   }).join("");
+  // Главное действие — одна большая кнопка: продолжить, где твой ход, или начать новую игру.
+  const turn = ME.games.find(g => g.myTurn);
+  const quiz = ME.catalog[0];
+  const main = turn ? `<button class="btn big" data-go="game:${turn.id}">${turn.partnerName ? t("continue_with", { name: esc(turn.partnerName) }) : t("continue_solo")}</button>`
+    : quiz.owned ? `<button class="btn big" data-go="new:${quiz.id}">${t("play_big")}</button>`
+    : `<button class="btn big" data-buy="game:${quiz.id}">${t("buy_for", { n: quiz.price })}</button>`;
   const cat = ME.catalog.map(c => `<div class="card"><b>${esc(c.title)}</b><p class="muted">${esc(c.description)}</p>
-      ${c.owned ? `<button class="btn" data-go="new:${c.id}">${t("new_game", { n: ME.invitePrice })}</button>
-        <p class="muted center">${t("hearts_on_accept")}</p>`
-      : `<button class="btn" data-buy="game:${c.id}">${t("buy_for", { n: c.price })}</button>`}</div>`).join("");
+      ${c.owned ? (turn || c !== quiz ? `<button class="btn secondary" data-go="new:${c.id}">${t("new_game", { n: ME.invitePrice })}</button>` : "")
+      : c !== quiz ? `<button class="btn secondary" data-buy="game:${c.id}">${t("buy_for", { n: c.price })}</button>` : ""}</div>`).join("");
   $app.innerHTML = `${top()}
     <div class="card hero"><div class="big">💘</div><h1>${t("app_title")}</h1><p>${t("tagline")}</p></div>
+    ${main}
     ${ME.bonusAvailable ? `<button class="btn secondary" id="bonus">${t("bonus_btn", { n: ME.bonus })}</button>` : ""}
     ${games ? `<h2>${t("my_games")}</h2>${games}` : ""}
     <h2>${t("what_play")}</h2>${cat}
@@ -174,17 +180,19 @@ async function newGame(type) {
   ROUTE = `new:${type}`;
   await loadMe();
   const c = ME.catalog.find(x => x.id === type);
+  const create = async pack => { try { const g = await act("POST", "/games", { type, pack }); gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); else home(); } };
+  // один набор — сразу в игру, без лишнего экрана
+  const ownedPacks = c.packs.filter(p => p.owned);
+  if (ownedPacks.length === 1 && !newGame.choose) return create(ownedPacks[0].id);
   $app.innerHTML = `${top("home")}<h1>${esc(c.title)}</h1><h2>${t("pack_set")}</h2>
-    ${c.packs.map(p => `<div class="card row"><b>${esc(p.title)}</b>
-      ${p.owned ? `<button class="btn small" data-pack="${p.id}">${t("play")}</button>` : `<button class="btn small secondary" data-buypack="${p.id}">${p.price} ♥</button>`}</div>`).join("")}
+    ${c.packs.map(p => p.owned ? `<button class="btn big" data-pack="${p.id}">▶ ${esc(p.title)}</button>`
+      : `<button class="btn secondary" data-buypack="${p.id}">${esc(p.title)} · ${p.price} ♥</button>`).join("")}
     <p class="muted">${t("new_game_info", { n: ME.invitePrice })}</p>`;
   bind();
   $app.querySelectorAll("[data-buypack]").forEach(b => b.onclick = async () => {
     try { b.disabled = true; await spend(b, { item: `pack:${type}:${b.dataset.buypack}` }); haptic("ok"); newGame(type); } catch (e) { b.disabled = false; if (e.code === "no_hearts") shop(); }
   });
-  $app.querySelectorAll("[data-pack]").forEach(b => b.onclick = async () => {
-    try { const g = await act("POST", "/games", { type, pack: b.dataset.pack }); gameScreen(g.id, g); } catch (e) { if (e.code === "no_hearts") shop(); }
-  });
+  $app.querySelectorAll("[data-pack]").forEach(b => b.onclick = () => { b.disabled = true; create(b.dataset.pack); });
 }
 
 // ── Приглашение (у партнёра) ─────────────────────────────────────────────
@@ -199,7 +207,7 @@ async function inviteScreen(code) {
   $app.innerHTML = `${top("home")}<div class="card hero"><div class="big">💌</div>
       <h1>${t("invite_calls", { name: esc(info.creatorName) })}</h1><p>${t("invite_sub", { title: esc(info.title) })}</p></div>
     ${dead ? `<div class="card center">${dead}</div>` : `<div class="card"><p>${t("invite_rules")}</p><p class="muted">${t("free_for_you")}</p></div>
-      <button class="btn" id="accept">${t("accept")}</button>`}`;
+      <button class="btn big" id="accept">${t("accept")}</button>`}`;
   bind();
   const b = document.getElementById("accept");
   if (b) b.onclick = async () => { const v = await act("POST", `/invite/${code}/accept`); haptic("ok"); gameScreen(v.id, v); };
@@ -217,7 +225,7 @@ async function gameScreen(id, preloaded) {
   catch (e) { $app.innerHTML = `${top("home")}<div class="card center">${esc(e.message)}</div>`; return bind(); }
   if (v.status === "finished") return finishedView(v);
   if (v.status === "cancelled") return deadView(v);
-  const screens = { stake: stakeView, confirm: confirmView, self: playingView, guess: playingView, invite: invitedView, wait: waitView };
+  const screens = { stake: stakeView, self: playingView, guess: playingView, invite: invitedView, wait: waitView };
   (screens[v.step] || deadView)(v);
 }
 const poll = (v, ms = 4000) => { stopPoll(); pollTimer = setTimeout(async () => {
@@ -238,7 +246,7 @@ function shareCard(v, intro) {
   const left = Math.max(0, Math.round((v.expiresAt - Date.now()) / 3600000));
   return `<div class="card">${intro ? `<p>${intro}</p>` : ""}
       <div class="linkbox">${esc(v.invite.link)}</div>
-      <button class="btn" id="share">${t("share_tg")}</button>
+      <button class="btn big" id="share">${t("share_tg")}</button>
       <button class="btn secondary" id="copy">${t("copy")}</button>
       <p class="muted center">${t("link_left", { h: left, n: ME.invitePrice })}</p></div>`;
 }
@@ -292,48 +300,30 @@ function stakesCard(v) {
   return `<div class="card"><p>${t("your_stake_is", { stake: mine ? esc(mine.text) : "—" })}</p><p>${ptxt}</p></div>`;
 }
 
-// Шаг 1: своя ставка (у создателя — сразу после создания игры).
+// Шаг 1: своя ставка. Одно нажатие на плитку — и сразу к вопросам (у денег — ещё одно: сумма).
+const STAKE_ICON = { money: "💵", chore: "🧹", dinner: "🍝", wish18: "🔥" };
 function stakeView(v) {
   const S = ME.stakes;
-  const mine = v.stakes.me;
-  const stakeCards = Object.entries(S).map(([k, s]) => `<button class="stake ${mine && mine.type === k ? "on" : ""}" data-stake="${k}">
-      <b>${esc(s.title)}</b><small>${esc(s.sub)}</small></button>`).join("");
-  const amounts = `<div class="chips" id="amounts" style="margin-top:10px" hidden>${S.money.amounts.map(a =>
-      `<button class="chip" data-amount="${a}">${a} ₽</button>`).join("")}</div>`;
-  $app.innerHTML = `${top("home")}<h1>${t("your_stake")}</h1>
-    <div class="card"><p class="muted">${t("stake_hint")}</p><div class="stakes">${stakeCards}</div>${amounts}</div>
-    <p class="muted center">${v.partner ? t("stake_after_partner") : t("stake_then_play")}</p>`;
+  $app.innerHTML = `${top("home")}<h1 class="center">${t("stake_pick")}</h1>
+    <p class="muted center">${t("stake_hint")}</p>
+    <div class="stakes">${Object.entries(S).map(([k, s]) => `<button class="stake" data-stake="${k}">
+      <span class="icon">${STAKE_ICON[k] || "💘"}</span><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></button>`).join("")}</div>`;
   bind();
-  const go = async (type, amount) => gameScreen(v.id, await act("POST", `/games/${v.id}/stake`, { type, amount }));
-  $app.querySelectorAll("[data-stake]").forEach(b => b.onclick = async () => {
+  const go = async (type, amount) => { haptic("ok"); gameScreen(v.id, await act("POST", `/games/${v.id}/stake`, { type, amount })); };
+  $app.querySelectorAll("[data-stake]").forEach(b => b.onclick = () => {
     const type = b.dataset.stake;
-    if (type === "money") { document.getElementById("amounts").hidden = false; return; }
+    if (type === "money") return amountView(v, go);
     if (S[type].adult && !v.ageConfirmed) return ageModal(() => { v.ageConfirmed = true; go(type); });
     go(type);
   });
-  $app.querySelectorAll("[data-amount]").forEach(b => b.onclick = () => go("money", Number(b.dataset.amount)));
 }
-
-// Обе ставки видны: согласиться, попросить другую вместо 18+, или поменять свою.
-function confirmView(v) {
-  const theirs = v.stakes.partner, pn = esc(v.partner.name);
-  $app.innerHTML = `${top("home")}<h1>${t("bets_title")}</h1>
-    ${stakesCard(v)}
-    <div class="card"><p class="muted">${t("bets_rule")}</p>
-      <button class="btn" id="confirm">${t("confirm_bets")}</button>
-      ${theirs && theirs.type === "wish18" ? `<button class="btn secondary" id="veto">${t("ask_other")}</button>` : ""}
-      <button class="btn ghost" id="change">${t("change_my_stake")}</button></div>`;
+function amountView(v, go) {
+  $app.innerHTML = `${top("home")}<h1 class="center">${t("amount_title")}</h1>
+    ${ME.stakes.money.amounts.map(a => `<button class="btn big" data-amount="${a}">💵 ${a} ₽</button>`).join("")}
+    <button class="btn ghost" id="back">${t("back")}</button>`;
   bind();
-  document.getElementById("confirm").onclick = async () => {
-    const adult = [v.stakes.me, theirs].some(s => s && s.type === "wish18");
-    const doIt = async () => { haptic("ok"); gameScreen(v.id, await act("POST", `/games/${v.id}/confirm`)); };
-    if (adult && !v.ageConfirmed) return ageModal(doIt);
-    doIt();
-  };
-  const veto = document.getElementById("veto");
-  if (veto) veto.onclick = async () => gameScreen(v.id, await act("POST", `/games/${v.id}/veto`));
-  document.getElementById("change").onclick = () => stakeView(v);
-  poll(v);
+  $app.querySelectorAll("[data-amount]").forEach(b => b.onclick = () => go("money", Number(b.dataset.amount)));
+  document.getElementById("back").onclick = () => stakeView(v);
 }
 
 function ageModal(onYes) {
@@ -348,7 +338,17 @@ function ageModal(onYes) {
 }
 
 // Свой ход: экран мини-игры (о себе или угадывание).
-async function playingView(v) {
+async function playingView(v, ready) {
+  // Перед угадыванием — один экран-переход с большой кнопкой, как между уровнями в игре.
+  if (v.step === "guess" && !ready && !Object.keys(v.answers || {}).length) {
+    const pn = v.partner ? esc(v.partner.name) : t("partner_word").toLowerCase();
+    $app.innerHTML = `${top("home")}<div class="card hero level"><div class="big">🔮</div><h1>${t("guess_intro_title")}</h1>
+      <p>${t(v.liveCheck ? "guess_intro_live" : "guess_intro_later", { name: pn })}</p></div>
+      <button class="btn big" id="go">${t("go_btn")}</button>`;
+    bind();
+    document.getElementById("go").onclick = () => { haptic(); playingView(v, true); };
+    return;
+  }
   const mod = await import(`./games/${v.type}.js`);
   return mod.playStage($app, v, {
     api: (m, p, b) => act(m, `/games/${v.id}${p}`, b), haptic, toast, esc, t, header: top("home"), bind, fx: { guessFx, bump },

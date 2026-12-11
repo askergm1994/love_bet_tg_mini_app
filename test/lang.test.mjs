@@ -115,8 +115,6 @@ test("приложение: смена языка, вопросы, ставки,
   assert.equal(n.body.reply_markup.inline_keyboard[0][0].text, "Open game");
   await call(TIM, "POST", `/games/${g.id}/stake`, { type: "dinner" });
   await call(ALINA, "POST", `/games/${g.id}/stake`, { type: "money", amount: 300 });
-  await call(TIM, "POST", `/games/${g.id}/confirm`);
-  await call(ALINA, "POST", `/games/${g.id}/confirm`);
   const vt = await call(TIM, "GET", `/games/${g.id}`);
   assert.equal(vt.questions[0].text, "Which car would you choose?");
   assert.equal(vt.stakes.me.text, "Dinner");
